@@ -85,10 +85,21 @@ def name(t: str) -> str:
         return names[t]
     if t in seed_names():
         return seed_names()[t]
+    n = None
     try:
         info = yf.Ticker(t).info
-        n = info.get("shortName") or info.get("longName") or t
+        n = info.get("shortName") or info.get("longName")
     except Exception:
+        pass
+    if not n:  # 云服务器 IP 上 quoteSummary 常被 Yahoo 拦，退回走 chart 接口的元数据
+        try:
+            tk = yf.Ticker(t)
+            tk.history(period="1d")
+            m = tk.history_metadata or {}
+            n = m.get("shortName") or m.get("longName")
+        except Exception:
+            pass
+    if not n:
         return t  # 不缓存失败，下次再试
     with LOCK:
         names = jload(p, {})
@@ -136,14 +147,34 @@ def series(t: str, r: str):
 
 
 def fundamentals(t: str):
-    """基本面（市值、市盈率等），缓存 6 小时；ETF/指数很多字段为空，前端会自动略过。"""
+    """基本面（市值、市盈率等），缓存 6 小时；ETF/指数很多字段为空，前端会自动略过。
+    云服务器 IP 上 quoteSummary 可能被 Yahoo 拦成空：退回 fast_info（走 chart 接口，只有市值/类型），
+    结果标 partial，只缓存 10 分钟，前端不会把它当成“公司没有市盈率”。"""
     keys = ["quoteType", "marketCap", "trailingPE", "forwardPE", "beta", "dividendYield", "profitMargins",
             "revenueGrowth", "sector", "industry", "averageVolume", "priceToBook"]
-
-    def go():
+    hit = _MEM.get(("info", t))
+    if hit and time.time() - hit[0] < hit[2]:
+        return hit[1]
+    out = None
+    try:
         i = yf.Ticker(t).info
-        return {"sym": t, **{k: i.get(k) for k in keys}}
-    return memo(("info", t), 6 * 3600, go)
+        if i.get("quoteType") or i.get("marketCap"):
+            out = {"sym": t, **{k: i.get(k) for k in keys}}
+    except Exception:
+        pass
+    ttl = 6 * 3600
+    if out is None:
+        ttl = 600
+        out = {"sym": t, **{k: None for k in keys}, "partial": True}
+        try:
+            fi = yf.Ticker(t).fast_info
+            out["marketCap"] = r2(fi["market_cap"])
+            out["quoteType"] = fi["quote_type"]
+        except Exception:
+            pass
+    with LOCK:
+        _MEM[("info", t)] = (time.time(), out, ttl)
+    return out
 
 
 def r2(x):

@@ -299,9 +299,7 @@ function drawSummary() {
   if (I.trailingPE > 0) {
     const t = band(I.trailingPE, 15, 30)[0];
     lines.push(`<li><b>估值</b>市盈率 ${nf(I.trailingPE, 1)} 倍，在常见范围里算${t}。</li>`);
-  } else if (I.trailingPE === undefined && I.quoteType === 'EQUITY') {
-    /* 还没加载到 */
-  } else if (I.quoteType === 'EQUITY' && I.trailingPE == null) {
+  } else if (I.quoteType === 'EQUITY' && I.trailingPE === null && !I.partial) {
     lines.push(`<li><b>估值</b>目前没有市盈率（通常是公司还没盈利）。</li>`);
   }
   el.innerHTML = `<h3>一句话看懂 ${name}</h3><ul>${lines.join('')}</ul><div class="fine">根据公开行情自动整理，只是帮你读数据，不构成投资建议。</div>`;
