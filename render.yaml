@@ -1,0 +1,16 @@
+# Render 免费 Web Service：连接 GitHub 仓库后自动部署（Blueprint）
+services:
+  - type: web
+    name: stock-dashboard
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python server.py
+    healthCheckPath: /
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_XFF
+        value: "1"
+      - key: PYTHON_VERSION
+        value: 3.12.7

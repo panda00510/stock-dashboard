@@ -1,0 +1,15 @@
+.venv/
+venv/
+__pycache__/
+data/
+logs/
+*.log
+*.tgz
+secrets/
+bin/
+.env
+.DS_Store
+screenshots/
+.cloudflared/
+cert.pem
+owner_code.txt
