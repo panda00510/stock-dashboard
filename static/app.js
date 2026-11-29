@@ -296,13 +296,13 @@ document.addEventListener('visibilitychange', pump);
 const younger = (k, ms) => { const c = cget(k); return !!c && Date.now() - c.t < ms; };
 const detTask = sym => ({ key: 'det:' + sym, skip: () => younger('det:' + sym, 30 * 60e3), run: () => getDetail(sym, { low: true }).then(() => { const e = MEM.get('det:' + sym); if (e && CUR?.sym !== sym) e.v = undefined; }) }); // 后台预取的不在内存里留解析后的对象，只留字符串（用到再解析），省手机内存
 const secTask = (sec, age = 30 * 60e3) => ({ key: 'sec:' + sec.k, gap: 4500, skip: () => younger('sec:' + sec.k, age),
-  run: () => swr('sec:' + sec.k, () => fetchQ(sec.list.map(x => x.s), true)) }); // 每个板块 20 只，后端首次要拉 yfinance：板块之间多等 3 秒
+  run: () => swr('sec:' + sec.k, () => fetchQ(sec.list.map(x => x.s), true)).then(() => $('#heat') && drawMkt()) }); // 补齐后顺手重画首页热力图 // 每个板块 20 只，后端首次要拉 yfinance：板块之间多等 3 秒
 const serTask = (sym, r) => ({ key: serKey(sym, r), skip: () => younger(serKey(sym, r), r === '1d' ? 60e3 : 3600e3), run: () => loadSeries(sym, r, 'low') });
 // 一轮：自选前 12 只的详情 → 11 个板块（最近看过的在前）；同一设备 30 分钟内只做一轮（被 429 打断的不算）
 async function prefetchRound() {
   if (navigator.connection?.saveData || Date.now() - LS.get('pfr', 0) < 30 * 60e3) return;
   ME.watchlist.forEach(w => pq(detTask(w.sym)));
-  if (!SECT) SECT = await swr('sectors', () => api('/sectors.json'), { fresh: Infinity, maxAge: Infinity }).catch(() => null);
+  if (!SECT) await loadSect().catch(() => null);
   const rec = ui.secr || [], at = s => rec.indexOf(s.k) + 1 || 99, secs = [...(SECT?.sectors || [])].sort((a, b) => at(a) - at(b));
   secs.forEach(s => pq(secTask(s)));
   secs.forEach(s => s.list.forEach(x => pq(detTask(x.s)))); // 11 个板块 × 20 只的详情，慢慢补齐（每只约 1.5 秒，一轮约 6 分钟，缓存 30 分钟内不重复）
@@ -351,14 +351,14 @@ function tick() { // 每 5 分钟、或切回本页时刷新首页/板块报价
   if (document.hidden) return;
   const nav = NAV;
   if (CUR?.sector) { const sec = SECT?.sectors.find(x => x.k === CUR.sector); sec && secData(sec, nav); }
-  else if (!location.hash.startsWith('#/s/') && $('#list')) quotesSWR('home', allSyms(), nav, drawHome);
+  else if (!location.hash.startsWith('#/s/') && $('#list')) { fillSec(); quotesSWR('home', allSyms(), nav, drawHome); }
 }
 setInterval(tick, 300e3);
 document.addEventListener('visibilitychange', tick);
 
 // 外壳（顶栏、底栏）是 index.html 里的静态结构，这里只换内容区、点亮当前导航
 function shell(active, inner) {
-  $('main').innerHTML = inner;
+  $('main').innerHTML = inner + '<p class="disc">仅供参考，不构成投资建议</p>';
   document.querySelectorAll('[data-nav]').forEach(a => {
     a.classList.toggle('on', a.dataset.nav === active);
     a.dataset.nav === active ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
@@ -366,11 +366,16 @@ function shell(active, inner) {
 }
 
 // ---------- 首页 ----------
-const allSyms = () => [...MARKET, ...ME.watchlist.map(w => w.sym)];
+const IDX = [['QQQ', '纳指'], ['VOO', '标普'], ['DIA', '道指']]; // 市场一句话用；DIA 只在这里用，和首页报价合并成同一次请求
+const allSyms = () => [...new Set([...MARKET, 'DIA', ...ME.watchlist.map(w => w.sym)])];
 
 function home() {
+  const nav = NAV;
+  loadSect().then(() => { if (nav === NAV) { drawMkt(); fillSec(); } }, () => nav === NAV && drawMkt()); // 有缓存时 SECT 同步就有了
   const counts = g => g === '全部' ? ME.watchlist.length : ME.watchlist.filter(w => w.group === g).length;
   shell('home', `
+    <section class="box mkt" id="mkt" aria-label="今日市场"></section>
+    <nav class="heat" id="heat" aria-label="板块热力图：各板块今天平均涨跌"></nav><p class="hnote">颜色越深，涨跌越多 · 每个板块取市值前 20 平均 · 点色块看板块</p>
     <form class="search" data-form="add"><input name="q" placeholder="输入代码加入自选，如 TSLA" autocomplete="off" autocapitalize="characters" enterkeyhint="go" aria-label="股票代码">
       <button class="primary">加入</button></form>
     <div class="strip" id="strip"></div>
@@ -379,12 +384,14 @@ function home() {
       <div class="seg2" role="group" aria-label="显示方式"><button data-act="view" data-v="card" class="${ui.view === 'card' ? 'on' : ''}" aria-pressed="${ui.view === 'card'}">卡片</button><button data-act="view" data-v="table" class="${ui.view === 'table' ? 'on' : ''}" aria-pressed="${ui.view === 'table'}">表格</button></div></div>
     <div id="list"></div>`);
   drawHome('loading'); // Q 里有缓存就直接画卡片，缺的才骨架
+  if (SECT) fillSec(); // 排在自选详情预取之后
   quotesSWR('home', allSyms(), NAV, drawHome);
 }
 
 // st: 'loading' = 正在拉；Error = 拉失败；undefined = 已拉完
 function drawHome(st) {
   if (!$('#list')) return;
+  drawMkt(MKST = st);
   setHtml($('#strip'), MARKET.map(s => {
     const q = Q[s];
     if (!q) return st === 'loading' ? sk('100%', 72, 16) : `<div class="box mk"><div class="s">${s === '^VIX' ? 'VIX 恐慌' : s}</div><div class="na">暂无</div></div>`;
@@ -402,6 +409,45 @@ function drawHome(st) {
   if (st instanceof Error && !list.some(w => Q[w.sym])) return L(errBox(st));
   if (st === 'loading' && !list.some(w => Q[w.sym])) return L(skCards(Math.min(list.length, 4)));
   L(ui.view === 'table' ? table(list) : `<div class="cards">${list.map(w => card(w, st === 'loading')).join('')}</div>`);
+}
+
+// ---------- 今日市场一句话 + 板块热力图 ----------
+let MKST; // 首页报价请求状态（'loading' / Error / undefined），板块补齐后重画时沿用
+let SAV = null; // /api/secavg：服务端一次算好的 11 个板块平均（Q 里还没有某板块的报价时用它，热力图立刻有颜色）
+function secAvgs() { // 板块平均当日涨跌：只算和 QQQ 同一交易日的报价，过半成员有数才算，否则退回 SAV，再没有就 null（灰色）
+  const day = Q.QQQ?.date;
+  return (SECT?.sectors || []).map(s => {
+    const ps = day ? s.list.map(x => Q[x.s]).filter(q => q?.date === day && ok(q.pct)).map(q => q.pct) : [];
+    let avg = ps.length * 2 >= s.list.length ? ps.reduce((a, b) => a + b, 0) / ps.length : null;
+    if (avg == null && day && SAV?.date === day && ok(SAV.avgs?.[s.k]?.avg)) avg = SAV.avgs[s.k].avg;
+    return { ...s, avg };
+  });
+}
+function secAvgFetch() { return swr('secavg', () => api('/api/secavg'), { fresh: 300e3, maxAge: 864e5, onData: v => { if (v?.avgs) { SAV = v; drawMkt(); } } }).catch(() => {}); }
+function fillSec() { secAvgFetch().finally(() => secAvgs().forEach(s => s.avg == null && pq(secTask(s), true))); } // 缺的板块交给预取队列（30 分钟内拿过的会跳过）
+const mv = x => Math.abs(x) < 0.05 ? '基本持平' : (x > 0 ? '涨 ' : '跌 ') + nf(Math.abs(x)) + '%';
+function mktLine(av) {
+  const [n, s5] = [Q.QQQ?.pct, Q.VOO?.pct];
+  let t = `纳指${mv(n)}` + (ok(s5) ? `，标普${mv(s5)}` : '');
+  const got = av.filter(s => ok(s.avg)).sort((a, b) => b.avg - a.avg), hi = got[0], lo = got.at(-1);
+  if (got.length >= 2) t += `，${hi.cn}板块${hi.avg > 0 ? '领涨' : '跌得最少'}，${lo.cn}${lo.avg < 0 ? '走弱' : '涨得最少'}`;
+  return t;
+}
+const lvl = x => x === 0 ? 'f0' : (x > 0 ? 'u' : 'd') + (Math.abs(x) >= 1.5 ? 3 : Math.abs(x) >= 0.5 ? 2 : 1); // 涨/跌各 3 档：<0.5%、0.5–1.5%、≥1.5%
+function drawMkt(st = MKST) {
+  const box = $('#mkt'), hm = $('#heat'); if (!box) return;
+  const av = secAvgs(), q = Q.QQQ;
+  box.hidden = !ok(q?.pct) && st !== 'loading'; // 取不到大盘就不显示这张卡
+  if (ok(q?.pct)) {
+    const top = av.filter(s => ok(s.avg)).sort((a, b) => b.avg - a.avg)[0];
+    const tags = IDX.filter(([s]) => ok(Q[s]?.pct)).map(([s, nm]) => `<span class="badge ${cls(Q[s].pct)}">${nm} ${s} <b class="mono">${sp(Q[s].pct)}</b></span>`);
+    if (top) tags.push(`<span class="badge lead">${top.avg > 0 ? '领涨板块' : '最抗跌'} ${esc(top.cn)} <b class="mono ${cls(top.avg)}">${sp(top.avg)}</b></span>`);
+    setHtml(box, `<div class="h"><b>今日市场</b><span>${q.date === etToday() ? '美东今天' : '最近交易日 ' + esc(q.date?.slice(5))}</span></div>
+      <p class="line">${esc(mktLine(av))}</p><div class="mtags">${tags.join('')}</div>`);
+  } else if (st === 'loading') setHtml(box, `<div class="skl">${sk('30%', 13)}${sk('92%', 20)}<div class="mtags">${sk('96px', 24)}${sk('96px', 24)}${sk('96px', 24)}</div></div>`);
+  if (!SECT) return setHtml(hm, Array(11).fill(sk('100%', 52, 10)).join(''));
+  setHtml(hm, av.map(s => `<a href="#/sectors/${enc(s.k)}" class="${ok(s.avg) ? lvl(s.avg) : 'na'}" aria-label="${esc(s.cn)}板块，${ok(s.avg) ? '今天平均' + mv(s.avg) : '暂无今天的数据'}">
+    <b>${esc(s.cn)}</b>${ok(s.avg) ? `<span class="mono">${sp(s.avg)}</span>` : ''}</a>`).join(''));
 }
 
 function spark(arr, id) { // id 固定（按代码）：同样的数据生成同样的 HTML，刷新时 setHtml 能跳过
@@ -647,7 +693,7 @@ function drawSummary() {
     lines.push(`<li><b>贵不贵</b>目前算不出市盈率（通常是公司还没盈利）。</li>`);
   }
   el.hidden = false;
-  setHtml(el, `<h3>一句话看懂 ${esc(sym.replace('^', ''))}</h3><ul>${lines.slice(0, 5).join('')}</ul><div class="fine">根据公开行情自动整理，只是帮你读数据，不构成投资建议。</div>`);
+  setHtml(el, `<h3>一句话看懂 ${esc(sym.replace('^', ''))}</h3><ul>${lines.slice(0, 5).join('')}</ul><div class="fine">根据公开行情自动整理，只是帮你读数据。</div>`);
 }
 
 function metricCard({ k, v, tag, why, wide, extra }) {
@@ -1176,6 +1222,8 @@ async function drawCmp() {
 
 // ---------- 板块排行 ----------
 let SECT = null;
+// 板块名单：有缓存同步拿到（6 小时内不再请求）；第一次才走网络
+const loadSect = () => swr('sectors', () => api('/sectors.json'), { fresh: 6 * 3600e3, maxAge: Infinity, onData: v => { if (v?.sectors?.length) SECT = v; } });
 const skSecSum = `<div class="secsum box"><div class="skl">${sk('110px', 13)}${sk('130px', 30)}</div><div class="skl">${sk('70px', 16)}</div><span class="ud"></span></div>`;
 const mcap = mc => mc >= 1000 ? nf(mc / 1000, 1) + ' 万亿' : nf(mc * 10, 0) + ' 亿';
 
@@ -1183,8 +1231,7 @@ async function sectors(key) {
   const nav = NAV;
   if (!$('#secbar')) shell('sectors', `<h2 class="pg">板块排行<span>各板块市值前 20 的美股</span></h2>
     <div class="scroll fade secbar" id="secbar" role="group" aria-label="选择板块"></div><div id="seclist">${skSecSum}<div class="rows">${Array(8).fill(sk('100%', 68, 16)).join('')}</div>${WAKE}</div>`);
-  // 板块名单：有缓存同步拿到（6 小时内不再请求）；第一次才等网络
-  const sp = swr('sectors', () => api('/sectors.json'), { fresh: 6 * 3600e3, maxAge: Infinity, onData: v => { if (v?.sectors?.length) SECT = v; } });
+  const sp = loadSect();
   if (SECT) sp.catch(() => {});
   else { try { await sp; } catch (e) { if (nav === NAV) $('#seclist').innerHTML = errBox(e); return; } }
   if (nav !== NAV) return;
@@ -1246,10 +1293,14 @@ const ACT = {
       <div class="opts" style="grid-template-columns:1fr 1fr">
         <button class="o ${ME.color !== 'cn' ? 'on' : ''}" data-act="color" data-v="us">绿涨红跌</button>
         <button class="o ${ME.color === 'cn' ? 'on' : ''}" data-act="color" data-v="cn">红涨绿跌</button></div>
+      <button class="o" data-act="tour">重新查看引导</button>
       <button class="o" data-act="close">关闭</button>`, '设置');
   },
   color({ v }) { ME.color = v; closeSheet(); saveMe(); route(); },
   close: closeSheet,
+  tour() { closeSheet(); tour(0); },
+  tnext() { tour(TOUR.i + 1); },
+  tend: () => tourEnd(),
   retry: () => route(),
   sretry: () => drawSimple(),
   sreset() { if (CUR?.schart) reset(CUR); },
@@ -1327,6 +1378,41 @@ const ACT = {
   },
 };
 
+// ---------- 首次访问 3 步引导（看完/跳过后 localStorage.tour 记住；设置里可重新打开）----------
+const WIDE = matchMedia('(min-width:768px)');
+const TSTEPS = [
+  ['怎么添加股票', () => '在首页顶部的输入框里输入股票代码（比如 TSLA），点「加入」，它就出现在你的自选里。', () => $('.search input')],
+  ['怎么看图表', () => `点开任意一只股票，${HOVER ? '鼠标移到走势图上' : '手指按住走势图左右拖动'}，就能看到每一天的价格；${HOVER ? '按住 Ctrl/⌘ 滚轮' : '双指'}可以放大缩小；打开「对比大盘」能看它和纳指、标普谁涨得多。`, () => $('.card[data-go],.srange')],
+  ['怎么看板块', () => `点${WIDE.matches ? '顶栏' : '底部'}的「板块」，看各行业今天谁涨谁跌；首页的彩色方块也能直接点进去。`, () => [...document.querySelectorAll('[data-nav="sectors"]')].find(e => e.offsetParent)],
+];
+const TOUR = { i: 0, el: null, hl: null, back: null };
+function tour(i) {
+  if (i >= TSTEPS.length) return tourEnd();
+  let d = TOUR.el;
+  if (!d) {
+    TOUR.back = document.activeElement;
+    d = TOUR.el = Object.assign(document.createElement('dialog'), { className: 'tour' });
+    d.setAttribute('aria-labelledby', 'tour-t');
+    document.body.append(d); d.show(); // 非模态：页面照常可点，被指到的地方不被遮住
+  }
+  TOUR.i = i;
+  const [t, txt, target] = TSTEPS[i], last = i === TSTEPS.length - 1;
+  d.innerHTML = `<div class="th"><span class="mono">${i + 1} / ${TSTEPS.length}</span><button class="icon" data-act="tend" aria-label="关闭引导">×</button></div>
+    <div aria-live="polite"><h3 id="tour-t">${t}</h3><p>${txt()}</p></div>
+    <div class="ta">${last ? '' : '<button class="ghost" data-act="tend">跳过</button>'}<button class="primary" data-act="${last ? 'tend' : 'tnext'}">${last ? '完成' : '下一步'}</button></div>`;
+  TOUR.hl?.classList.remove('tour-hl');
+  const el = TOUR.hl = target();
+  if (el) { el.classList.add('tour-hl'); el.scrollIntoView({ block: 'center', behavior: REDUCED ? 'auto' : 'smooth' }); }
+  d.querySelector('.primary').focus({ preventScroll: true });
+}
+function tourEnd() {
+  if (!TOUR.el) return;
+  try { localStorage.tour = '1'; } catch {}
+  TOUR.hl?.classList.remove('tour-hl');
+  TOUR.el.remove(); TOUR.el = TOUR.hl = null;
+  TOUR.back?.focus?.({ preventScroll: true });
+}
+
 const FORMS = {
   async add(f) {
     const s = f.q.value.trim().toUpperCase();
@@ -1352,7 +1438,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.matches?.('[data-go]')) location.hash = e.target.dataset.go;
-  if (e.key === 'Escape') closeSheet();
+  if (e.key === 'Escape') { closeSheet(); tourEnd(); }
 });
 document.addEventListener('submit', e => { e.preventDefault(); FORMS[e.target.dataset.form]?.(e.target); });
 // 横向滚动条滑到最右时去掉渐隐提示（scroll 不冒泡，用捕获）
@@ -1363,6 +1449,7 @@ document.addEventListener('scroll', e => {
 // 先把持久缓存读进内存再画首屏（IndexedDB 通常几十毫秒；最多等 0.8 秒，超时就先画骨架，读完的缓存下次请求时再用）
 Promise.race([cacheBoot(), new Promise(r => setTimeout(r, 800))]).then(() => {
   migrate(); loadQ(); route();
+  if (!localStorage.tour) setTimeout(() => tour(0), 1200);
   setTimeout(() => prefetchRound().catch(() => {}), 4000);
 });
 

@@ -32,5 +32,6 @@
 - 详情页数据走 `/api/detail`（`getDetail()`，`DP` 防重复请求），结果经 `absorb()` 拆进 Q/H/INFO（只覆盖比自己旧的），缓存键 `det:代码`（90 秒内不再请求，3 天内的拿来先画）。失败且有 HTTP 状态时退回分步请求。改详情加载逻辑要同时顾到这两条路径。
 - 悬停预取只挂在 `[data-go^="#/s/"]` 上（`pfStart`/`prefetch`）；后台预取全走 `pq()` 队列（同时 1 个、≥1.5 秒、板块间 4.5 秒、429 退避 60 秒），别绕过它直接批量请求，免得把 Yahoo 打爆。
 - 缓存与预取：缓存键、fresh/maxAge 表、预取顺序、SW 范围与升级方式写在 README“缓存与预取策略”，改这些时同步更新那里。后台刷新到达时若用户正按着十字线（`me.hv`），用 `later()` 等松手再画。
+- 首页「今日市场」`drawMkt()`（`#mkt` 卡片 + `#heat` 热力图）：板块平均由 `secAvgs()` 从 Q 现算，只认与 QQQ 同 `date` 的报价；缺的经 `fillSec()` → `pq(secTask)` 补，`secTask` 完成后会重画热力图。DIA 只为这张卡并进 `allSyms()`。引导 `tour()`/`tourEnd()`，标记 localStorage `tour`。免责小字由 `shell()` 统一追加（`.disc`），别在页面里再写。
 - 后端 `load()` 每只股票一把锁；静态文件 gzip/ETag 缓存在 `_STATIC`，`lwc.js` max-age 一周（升级 lwc 时用户最多晚一周拿到新版，必要时改文件名）。
 - 1天：服务端拉 5 天 5 分钟线取最后一个交易日，返回 `day`、`prev`（日线昨收）；时间戳是美东墙钟当 UTC 秒，前端直接按 UTC 格式化，不做换算。

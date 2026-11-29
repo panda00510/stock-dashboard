@@ -182,6 +182,9 @@ def fundamentals(t: str):
         i = yf.Ticker(t).info
         if i.get("quoteType") or i.get("marketCap"):
             out = {"sym": t, **{k: fin(i.get(k)) for k in keys}}
+            sm = (i.get("longBusinessSummary") or "").strip()  # 没有中文简介的股票用英文简介第一句兜底
+            out["summary"] = (sm.split(". ")[0][:200] + ("…" if len(sm) > 200 else "")) if sm else None
+            out["website"] = i.get("website") if str(i.get("website") or "").startswith("http") else None
     except Exception:
         pass
     ttl = 6 * 3600
@@ -249,15 +252,58 @@ def history(t: str):
 def detail(t: str):
     """详情页一次拿齐：quote/info/hist 和大盘（QQQ、VOO，排除自己）的 quote 并行取，单项失败为 null。
     至少有 quote 或 hist 才算成功。"""
-    def get(f):
+    def get(f, wait=None):
         try:
-            return f.result()
+            return f.result(wait)
         except Exception:
             return None
     fs = {k: POOL.submit(fn, t) for k, fn in (("quote", quote), ("info", fundamentals), ("hist", history))}
     mk = [POOL.submit(quote, m) for m in ("QQQ", "VOO") if m != t]
-    out = {"sym": t, **{k: get(f) for k, f in fs.items()}, "mkt": [x for x in map(get, mk) if x]}
+    out = {"sym": t, **{k: get(f, 1.5 if k == "info" else None) for k, f in fs.items()}, "mkt": [x for x in map(get, mk) if x]}
     return out if out["quote"] or out["hist"] else None
+
+
+def secavg():
+    """11 个板块（前 20 名）的当日平均涨跌，一次请求给齐：首页热力图用，免得手机逐个板块拉 20 只报价。
+    只算与 QQQ 同一交易日的报价，过半成员有数才给数；缓存 5 分钟（行情本身也是 5 分钟缓存，后台预热保证是热的）。"""
+    def go():
+        secs = jload(STATIC / "sectors.json", {}).get("sectors", [])
+        syms = list(dict.fromkeys(["QQQ"] + [x["s"] for sec in secs for x in sec["list"]]))
+        def one(t):
+            try:
+                return t, quote(t)
+            except Exception:
+                return t, None
+        qs = dict(POOL.map(one, syms))
+        day = (qs.get("QQQ") or {}).get("date")
+        out = {}
+        for sec in secs:
+            ps = [q["pct"] for q in (qs.get(x["s"]) for x in sec["list"]) if q and q.get("date") == day and q.get("pct") is not None]
+            if day and len(ps) * 2 >= len(sec["list"]):
+                out[sec["k"]] = {"avg": round(sum(ps) / len(ps), 3), "n": len(ps)}
+        return {"date": day, "avgs": out} if day else None
+    return memo(("secavg",), 300, go)
+
+
+NEWS_SKIP = re.compile(r"\b(buy|sell|should you|best stocks?|top stocks?|price target|undervalued|overvalued|upgrade|downgrade|forecast|predict)", re.I)
+
+
+def news(t: str):
+    """最近 1~2 条相关新闻（Yahoo 原标题 + 链接 + 来源 + 时间），缓存 15 分钟。
+    只转述原标题，不加评价；带明显买卖/目标价字眼的标题直接丢掉。"""
+    def go():
+        out = []
+        for n in yf.Ticker(t).news or []:
+            c = n.get("content") or {}
+            title = (c.get("title") or "").strip()
+            url = (c.get("canonicalUrl") or c.get("clickThroughUrl") or {}).get("url") or ""
+            if not title or not url.startswith("https://") or NEWS_SKIP.search(title):
+                continue
+            out.append({"t": title[:160], "u": url, "p": (c.get("provider") or {}).get("displayName") or "", "ts": c.get("pubDate") or ""})
+            if len(out) == 2:
+                break
+        return out
+    return memo(("news", t), 900, go)
 
 
 # ---------- 限流 ----------
@@ -385,6 +431,12 @@ class H(BaseHTTPRequestHandler):
             s = self.syms(q)
             d = fundamentals(s[0]) if s else None
             return self.send(200, d) if d else self.send(404, {"error": "找不到该代码的数据"})
+        if u.path == "/api/secavg":
+            d = secavg()
+            return self.send(200, d, cache="private, max-age=60") if d else self.send(404, {"error": "暂无数据"})
+        if u.path == "/api/news":
+            s = self.syms(q)
+            return self.send(200, news(s[0]) or [] if s else [], cache="private, max-age=300")
         if u.path == "/api/detail":
             s = self.syms(q)
             d = detail(s[0]) if s else None
@@ -427,7 +479,7 @@ LAST_HIT = [0.0]  # 最近一次 /api/ 访问时间
 
 def warm_list():
     """默认自选 + 大盘 + 11 个板块的前 20 名：这些是用户最常点开的，提前拉好放进缓存。"""
-    first = ["NVDA", "QQQ", "TSLA", "VOO", "AMD", "MU", "GOOGL", "AVGO", "MRVL", "^VIX"]
+    first = ["NVDA", "QQQ", "TSLA", "VOO", "AMD", "MU", "GOOGL", "AVGO", "MRVL", "^VIX", "DIA"]
     d = jload(STATIC / "sectors.json", {})
     rest = [x["s"] for sec in d.get("sectors", []) for x in sec["list"]]
     return list(dict.fromkeys(first + rest))
@@ -442,6 +494,7 @@ def warmer():
         if first_round or time.time() - LAST_HIT[0] < 900:
             t0 = time.time()
             list(pool.map(lambda t: load(t), warm_list()))
+            list(pool.map(fundamentals, warm_list()))  # 基本面（市盈率等）也预热：Yahoo 慢，单独排在行情之后
             print(f"预热一轮完成：{len(warm_list())} 只，用时 {time.time() - t0:.0f}s")
             first_round = False
         time.sleep(240)
