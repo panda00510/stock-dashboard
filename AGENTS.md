@@ -5,8 +5,8 @@
 ## 结构（v2）
 - `server.py`：标准库 ThreadingHTTPServer；行情拉取/缓存、每 IP 限流、静态文件。无登录、不存用户数据。
 - `calc.py`：纯指标函数（clean / add_cols / rsi_series / macd / pos52），`test_calc.py` 自检；`test_server.py` 后端自检（不联网）。自检要用 `.venv/bin/python`（系统 python3 没装 pandas）。
-- `static/index.html`（样式）+ `static/app.js`（hash 路由：`#/` 自选、`#/sectors/键` 板块排行、`#/s/代码/标签` 详情；专业页签 daily/ind/cmp）+ `static/sectors.json`（板块名单，tools/refresh_sectors.py 生成）+ `static/lwc.js`（Lightweight Charts，勿手改）。
-- `data/`（gitignore）：只有 `cache/`。浏览器 localStorage：`me`（自选/分组/颜色）、`ui`（界面偏好，含 `secr` 最近看过的板块）、`pfr`（上次整轮预取时间）；接口数据都在 IndexedDB 缓存层（见下“缓存与预取”）。`static/sw.js`：外壳 Service Worker。
+- `static/index.html`（样式）+ `static/app.js`（hash 路由：`#/` 自选、`#/sectors/键` 板块排行、`#/s/代码/标签` 详情；专业页签 daily/ind/cmp）+ `static/sectors.json`（板块名单，tools/refresh_sectors.py 生成）+ `static/about.json`（{代码:{d 官网域名, z 中文简介}}，公司卡片用）+ `static/lwc.js`（Lightweight Charts，勿手改）。
+- `data/`（gitignore）：只有 `cache/`。浏览器 localStorage：`me`（自选/分组/颜色）、`ui`（界面偏好，含 `secr` 最近看过的板块）、`pfr`（上次整轮预取时间）、`theme`（auto/light/dark，原样字符串）；接口数据都在 IndexedDB 缓存层（见下“缓存与预取”）。`static/sw.js`：外壳 Service Worker。
 - 运行：`.venv/bin/python server.py` → http://localhost:8501；`HOST=0.0.0.0` 临时开放局域网；公网经 Cloudflare 隧道 https://stock.smartpanda.sg。
 
 ## 数据坑
@@ -34,4 +34,6 @@
 - 缓存与预取：缓存键、fresh/maxAge 表、预取顺序、SW 范围与升级方式写在 README“缓存与预取策略”，改这些时同步更新那里。后台刷新到达时若用户正按着十字线（`me.hv`），用 `later()` 等松手再画。
 - 首页「今日市场」`drawMkt()`（`#mkt` 卡片 + `#heat` 热力图）：板块平均由 `secAvgs()` 从 Q 现算，只认与 QQQ 同 `date` 的报价；缺的经 `fillSec()` → `pq(secTask)` 补，`secTask` 完成后会重画热力图。DIA 只为这张卡并进 `allSyms()`。引导 `tour()`/`tourEnd()`，标记 localStorage `tour`。免责小字由 `shell()` 统一追加（`.disc`），别在页面里再写。
 - 后端 `load()` 每只股票一把锁；静态文件 gzip/ETag 缓存在 `_STATIC`，`lwc.js` max-age 一周（升级 lwc 时用户最多晚一周拿到新版，必要时改文件名）。
+- 主题：颜色一律走 CSS 变量，`:root` 是深色、`[data-theme=light]` 是浅色（文字对比度 ≥4.5:1）；新增颜色两套都要给。JS 里图表颜色用 `cv('--变量')` 读，涨跌色用 `colors()`（按主题取 `PAL`，再由 `applyColors()` 写到 html 上）。切主题走 `applyTheme()` → `retheme()`：简易图 `sTheme()` + `renderSimple` 重设，专业图 `drawAll()` 重建；新增图表要能被这里重画。logo 一律放白底方块。
+- 详情页右栏 `.dside`：公司卡片 `drawCo()`（`#co`，无简介整张隐藏）、新闻 `loadNews/drawNews`（`#news`，失败/空隐藏，**不要放进预取队列**）、`#sum`。分享 `ACT.share` → `shareCard()`（canvas 固定深色，数据用 `CUR.d` 和简易图当前的 `CUR.sv`，不用 lwc），下载走 `save()`。
 - 1天：服务端拉 5 天 5 分钟线取最后一个交易日，返回 `day`、`prev`（日线昨收）；时间戳是美东墙钟当 UTC 秒，前端直接按 UTC 格式化，不做换算。

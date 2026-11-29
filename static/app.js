@@ -3,8 +3,8 @@ const LC = LightweightCharts;
 const RANGES = { '5天': 5, '1月': 21, '3月': 63, '6月': 126, '1年': 252 }; // 交易日数
 const MARKET = ['QQQ', 'VOO', '^VIX'];
 const GROUPS = ['长线', '短线', '观察'];
-const MA = { ma5: ['MA5', '#f5a524'], ma20: ['MA20', '#3b82f6'], ma50: ['MA50', '#c084fc'] };
-const CMPC = ['#2962ff', '#f5a524', '#e879f9'];
+const MA = { ma5: ['MA5', '--ma5'], ma20: ['MA20', '--ma20'], ma50: ['MA50', '--ma50'] }; // 颜色是 CSS 变量，随主题变
+const CMPC = ['--accent', '--ma5', '--ma50']; // 多股对比线（CSS 变量，随主题）
 const SYM = /^\^?[A-Z0-9][A-Z0-9.\-=]{0,11}$/;
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -40,7 +40,21 @@ const cls = x => x == null || isNaN(x) || x === 0 ? '' : x > 0 ? 'up' : 'dn';
 const vol = x => x == null ? '—' : x >= 1e8 ? nf(x / 1e8) + '亿' : x >= 1e4 ? nf(x / 1e4) + '万' : nf(x, 0);
 const sgt = ts => new Date(ts * 1000).toLocaleString('zh-CN', { timeZone: 'Asia/Singapore', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 const clamp = x => Math.min(100, Math.max(0, Number(x) || 0));
-const colors = () => ME?.color === 'cn' ? ['#f6465d', '#2ebd85'] : ['#2ebd85', '#f6465d']; // [涨, 跌]
+// 主题：localStorage.theme = auto | light | dark（index.html <head> 里同样规则先设好 data-theme，防闪烁）
+const MQL = matchMedia('(prefers-color-scheme: light)');
+const themePref = () => { try { const t = localStorage.theme; return t === 'light' || t === 'dark' ? t : 'auto'; } catch { return 'auto'; } };
+const isLight = () => document.documentElement.dataset.theme === 'light';
+const cv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim(); // 读 CSS 变量（图表颜色）
+const PAL = { dark: ['#2ebd85', '#f6465d'], light: ['#06704a', '#c4213a'] }; // 浅色下同样的绿/红，只是更深（白底对比度 ≥4.5）
+const colors = (t = isLight() ? 'light' : 'dark') => ME?.color === 'cn' ? [PAL[t][1], PAL[t][0]] : PAL[t]; // [涨, 跌]
+function applyColors() { const [u, d] = colors(), st = document.documentElement.style; st.setProperty('--up', u); st.setProperty('--dn', d); }
+function applyTheme() {
+  const p = themePref(), t = p === 'auto' ? (MQL.matches ? 'light' : 'dark') : p, root = document.documentElement;
+  const was = root.dataset.theme; root.dataset.theme = t;
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', cv('--bg'));
+  if (was !== t) retheme();
+}
+MQL.addEventListener?.('change', applyTheme);
 const heat = x => x > 70 ? 'hot' : x < 30 ? 'cold' : '';
 
 function toast(msg) {
@@ -58,6 +72,7 @@ const ICON = {
   star: (on, s = 18) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>`,
   cloud: '<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-8A6 6 0 0 0 6.2 11 3.5 3.5 0 0 0 7 18z"/><path d="M12 11v3M12 16.5v.01"/></svg>',
   chart: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 4v16M17 4v16"/><rect x="5" y="8" width="4" height="7" rx="1"/><rect x="15" y="6" width="4" height="9" rx="1"/></svg>',
+  share: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7a1 1 0 0 0-1-1h-1"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
 };
 const sk = (w, h, r = 8) => `<i class="sk" style="width:${w};height:${h}px;border-radius:${r}px"></i>`;
@@ -336,9 +351,7 @@ async function route() {
   NAV++;
   charts.forEach(c => c.remove()); charts = []; CUR = null;
   closeSheet(); upd('');
-  const [u, d] = colors();
-  document.documentElement.style.setProperty('--up', u);
-  document.documentElement.style.setProperty('--dn', d);
+  applyColors();
   PREV = LAST; LAST = location.hash;
   const [, page, sym, tab] = location.hash.split('/');
   if (page !== 'sectors' || !$('#secbar')) window.scrollTo(0, 0);
@@ -569,6 +582,7 @@ async function detail(sym, tab) {
   const inW = ME.watchlist.some(w => w.sym === sym), s = esc(sym.replace('^', '')), mkts = MKT.filter(([m]) => m !== sym);
   shell('', `<div class="dbar"><button class="icon" data-act="back" aria-label="返回">${ICON.back}</button>
       <div class="t"><b class="sym">${s}</b><div class="nm" id="dname"></div></div>
+      <button class="star shr" data-act="share" aria-label="分享 ${s} 的行情图片">${ICON.share}分享</button>
       <button class="star ${inW ? 'on' : ''}" data-act="star" data-sym="${esc(sym)}" aria-pressed="${inW}">${starLabel(inW)}</button></div>
     <div class="dtop"><div>
       <div id="hero" class="hero">${skHero}</div>
@@ -584,13 +598,16 @@ async function detail(sym, tab) {
           <div class="seg2" id="smkt" role="group" aria-label="选择大盘" hidden>${mkts.map(([m, nm], k) => `<button data-act="smkt" data-v="${m}" class="${k ? '' : 'on'}" aria-pressed="${!k}">${nm}</button>`).join('')}</div></div>` : ''}
         <div class="note" id="snote"></div>
       </section></div>
-      <section class="sumcard" id="sum">${skSum}</section></div>
+      <div class="dside">
+        <section class="box co" id="co" hidden aria-label="公司简介"></section>
+        <section class="box news ld" id="news" aria-label="最近相关新闻" aria-busy="true"><div class="skl">${sk('40%', 18)}${sk('100%', 15)}${sk('70%', 12)}${sk('92%', 15)}${sk('60%', 12)}</div></section>
+        <section class="sumcard" id="sum">${skSum}</section></div></div>
     <section id="metrics">${skMetrics}</section>
     <button class="protog" data-act="pro" aria-expanded="false" aria-controls="pro">${ICON.chart}<span class="tx"><b>专业图表</b><span>K 线、均线、成交量、日线表、技术指标、对比</span></span>${ICON.chev}</button>
     <div id="pro" hidden>
       <div class="seg scroll" role="group" aria-label="专业图表时间范围">${Object.keys(RANGES).map(r => `<button data-act="rng" data-v="${r}" class="${ui.rng === r ? 'on' : ''}">${r}</button>`).join('')}</div>
       <div class="dgrid"><div class="box panel"><div class="legend mono" id="lg"></div><div class="chart" id="chart"></div>
-        <div class="matog">${Object.entries(MA).map(([k, [t, c]]) => `<button data-act="ma" data-v="${k}" style="--c:${c}" class="${ui.mas.includes(k) ? 'on' : ''}" aria-pressed="${ui.mas.includes(k)}">${t}</button>`).join('')}</div></div>
+        <div class="matog">${Object.entries(MA).map(([k, [t, c]]) => `<button data-act="ma" data-v="${k}" style="--c:var(${c})" class="${ui.mas.includes(k) ? 'on' : ''}" aria-pressed="${ui.mas.includes(k)}">${t}</button>`).join('')}</div></div>
         <div class="stats" id="stats"></div></div>
       <div class="tabs scroll">${TABS.map(([k, t]) =>
         `<button data-act="tab" data-v="${k}" class="${tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
@@ -598,6 +615,8 @@ async function detail(sym, tab) {
     </div>`);
   const me = CUR = { sym, tab, cmp: defaultCmp(sym), autoPro: tab !== 'daily' || !!location.hash.split('/')[3], cmpOn: false, mkt: mkts[0]?.[0] };
   const live = () => CUR === me;
+  loadAbout().then(() => live() && drawCo(), () => {}); // 中文简介 + 官网域名：有缓存同步就有，24 小时才重新拿一次
+  loadNews(me, live);
   const cached = cachedHist(sym); // 同时把缓存里的详情拆进 Q/H/INFO：命中就同步画出整页
   me.skel = !cached; // 没缓存：数据到了用淡入，不闪
   if (cached) paint(me, cached);
@@ -631,7 +650,7 @@ async function detail(sym, tab) {
     const side = Promise.allSettled([loadInfo(sym), loadQuotes(MKT.map(m => m[0]).filter(s => s !== sym))]);
     try { const d = await loadHist(sym, true); if (live()) { upd('ok', Date.now()); later(me, () => live() && paint(me, d, true, !!me.d)); } }
     catch (e2) { fail(e2); }
-    side.then(() => live() && me.d && (drawSummary(), drawMetrics()));
+    side.then(() => live() && me.d && (drawSummary(), drawMetrics(), drawCo()));
   });
 }
 // 用户正在看十字线时，后台刷新回来的数据先存着，松手再画（不打断手势、不跳）
@@ -648,7 +667,7 @@ function paint(me, d, chart = true, keep = false) {
   me.d = d; me.F = calcFacts(d);
   $('#dname').textContent = d.name && d.name !== me.sym ? d.name : '';
   setHtml($('#hero'), heroHtml(d, me.F));
-  drawSummary(); drawMetrics();
+  drawSummary(); drawMetrics(); drawCo();
   if (!chart) return;
   drawSimple(keep).then(() => { // 首图画完后排进预取队列最前：低优先预取 1天分时，点“1天”更快
     if (me.pre1d || CUR !== me) return;
@@ -658,6 +677,113 @@ function paint(me, d, chart = true, keep = false) {
   if (me.autoPro) { me.autoPro = false; if ($('#pro').hidden) ACT.pro(); } // 链接里指定了专业页签就直接展开
   else if (!$('#pro').hidden) drawAll();
 }
+
+// ---------- 公司卡片：logo（Google favicon 服务，交给浏览器缓存）+ 名称 + 中文简介；没有简介（ETF/指数）整张不显示 ----------
+let ABOUT = null; // static/about.json：{代码: {d: 官网域名, z: 中文简介}}
+const loadAbout = () => swr('about', () => api('/about.json'), { fresh: 864e5, maxAge: Infinity, onData: v => { if (v && typeof v === 'object') ABOUT = v; } });
+const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const hue = s => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % 360; }; // 按代码稳定取色
+const avatar = s => `<span class="co-av" style="background:hsl(${hue(s)} 50% 30%)" aria-hidden="true">${esc(s.replace('^', '')[0] || '?')}</span>`; // 白字对比度 ≥4.5
+function drawCo() {
+  const el = $('#co'); if (!el || !CUR?.sym) return;
+  const { sym } = CUR, A = ABOUT?.[sym], I = INFO[sym] || {}, str = x => typeof x === 'string' && x.trim() ? x.trim() : '';
+  const z = str(A?.z) ? esc(A.z) : str(I.summary) ? `<i>英文简介：</i><span lang="en">${esc(I.summary)}</span>` : '';
+  el.hidden = !z;
+  if (!z) return;
+  const dm = [str(A?.d), host(I.website)].find(x => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(x));
+  setHtml(el, `${dm ? `<img class="co-logo" src="https://www.google.com/s2/favicons?domain=${enc(dm)}&amp;sz=128" width="48" height="48" loading="lazy" referrerpolicy="no-referrer" alt="" data-av="${esc(sym)}">` : avatar(sym)}
+    <div class="co-t"><b>${esc(CUR.d?.name || Q[sym]?.name || sym.replace('^', ''))}</b><p>${z}</p></div>`);
+}
+// logo 加载失败，或只拿到默认的 16px 地球图标 → 换首字母头像（load/error 不冒泡，用捕获）
+const noLogo = e => { const t = e.target; if (t?.classList?.contains('co-logo') && (e.type === 'error' || t.naturalWidth < 32)) t.outerHTML = avatar(t.dataset.av || '?'); };
+document.addEventListener('error', noLogo, true);
+document.addEventListener('load', noLogo, true);
+
+// ---------- 最近相关新闻：只在打开详情页时请求 1 次（不进后台预取），缓存 15 分钟；失败或为空整节隐藏 ----------
+function loadNews(me, live) {
+  swr('news:' + me.sym, () => api('/api/news?s=' + enc(me.sym), 1), { fresh: 15 * 60e3, maxAge: 6 * 3600e3, live, onData: v => drawNews(me, v) })
+    .catch(() => { const el = $('#news'); if (live() && el?.classList.contains('ld')) el.hidden = true; }); // 已显示缓存就留着
+}
+function drawNews(me, v) {
+  const el = $('#news'); if (!el || CUR !== me) return;
+  const L = (Array.isArray(v) ? v : []).filter(n => typeof n?.t === 'string' && n.t && /^https:\/\//.test(n.u || '')).slice(0, 2);
+  el.classList.remove('ld'); el.removeAttribute('aria-busy');
+  el.hidden = !L.length;
+  setHtml(el, L.length ? `<h3>最近相关新闻</h3><ul>${L.map(n => {
+    const t = Date.parse(n.ts), meta = [typeof n.p === 'string' && n.p ? esc(n.p) : '', ok(t) ? ago(t) || '刚刚' : ''].filter(Boolean).join(' · ');
+    return `<li><a href="${esc(n.u)}" target="_blank" rel="noopener noreferrer" lang="en">${esc(n.t)}</a>${meta ? `<span>${meta}</span>` : ''}</li>`;
+  }).join('')}</ul><p class="fine">新闻来自 Yahoo Finance，仅供了解背景，不一定是涨跌的原因</p>` : '');
+}
+
+// ---------- 分享卡片：canvas 画 1080×1350 PNG（固定深色版），能分享文件就调系统分享，否则下载 ----------
+const SANS = '-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif';
+const MONO = 'ui-monospace,"SF Mono",Menlo,Consolas,monospace';
+function shareCard(me) {
+  const W = 1080, HT = 1350, X0 = 72, X1 = W - 72, el = document.createElement('canvas');
+  el.width = W; el.height = HT;
+  const g = el.getContext('2d'), d = me.d, i = d.c.length - 1, [U, D] = colors('dark');
+  const txt = (s, x, y, font, color, align = 'left') => { g.font = font; g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y); return g.measureText(s).width; };
+  const fit = (s, font, w) => { g.font = font; if (g.measureText(s).width <= w) return s; while (s.length > 1 && g.measureText(s + '…').width > w) s = s.slice(0, -1); return s + '…'; };
+  const bg = g.createLinearGradient(0, 0, W * 0.3, HT);
+  bg.addColorStop(0, '#1b2540'); bg.addColorStop(0.55, '#111624'); bg.addColorStop(1, '#0b0e14');
+  g.fillStyle = bg; g.fillRect(0, 0, W, HT);
+  // 顶部：熊猫 logo（与顶栏 SVG 同形状）+ Panda 看盘 + 新加坡时间
+  g.save(); g.translate(X0, 60); g.scale(1.8, 1.8);
+  const C = (x, y, r, f) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = f; g.fill(); };
+  const E = (x, y, rx, ry, a, f) => { g.beginPath(); g.ellipse(x, y, rx, ry, a, 0, 7); g.fillStyle = f; g.fill(); };
+  C(9, 9, 6.5, '#3a4152'); C(31, 9, 6.5, '#3a4152'); C(20, 21, 15.5, '#f4f6fa');
+  E(13.2, 19.5, 4.2, 5.4, 0.35, '#12151c'); E(26.8, 19.5, 4.2, 5.4, -0.35, '#12151c');
+  C(13.6, 19.6, 1.5, '#fff'); C(26.4, 19.6, 1.5, '#fff'); E(20, 25.5, 2.6, 1.9, 0, '#12151c');
+  g.beginPath(); g.moveTo(16.6, 29.2); g.quadraticCurveTo(20, 32, 23.4, 29.2); g.strokeStyle = '#12151c'; g.lineWidth = 1.5; g.lineCap = 'round'; g.stroke();
+  g.restore();
+  const lx = X0 + 92, lw = txt('Panda ', lx, 116, `700 44px ${SANS}`, '#f2f4f8');
+  txt('看盘', lx + lw, 116, `700 44px ${SANS}`, '#6b8cff');
+  const now = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Singapore', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  txt(`${now} 新加坡时间`, X1, 114, `400 26px ${SANS}`, '#98a0b2', 'right');
+  // 代码 + 公司名
+  const sym = me.sym.replace('^', ''), name = d.name && d.name !== me.sym ? d.name : '';
+  txt(fit(sym, `800 104px ${SANS}`, X1 - X0), X0, 300, `800 104px ${SANS}`, '#f2f4f8');
+  if (name) txt(fit(name, `400 38px ${SANS}`, X1 - X0), X0, 362, `400 38px ${SANS}`, '#aab2c3');
+  // 大号现价 + 当日涨跌
+  const pw = txt(f2(d.c[i]), X0, 540, `700 168px ${MONO}`, '#f2f4f8');
+  txt('美元', X0 + pw + 16, 540, `500 36px ${SANS}`, '#98a0b2');
+  const p = d.pct[i];
+  if (ok(p)) {
+    const w1 = txt(`${arrow(p)} ${sg(d.chg[i])}  ${sp(p)}`, X0, 628, `700 52px ${MONO}`, p >= 0 ? U : D);
+    txt('较上一交易日', X0 + w1 + 20, 626, `400 30px ${SANS}`, '#98a0b2');
+  }
+  // 当前所选区间的迷你面积走势（简易图已有的数据；还没画出来就用近 1 个月日线）
+  let S = me.sv?.t?.length > 1 ? me.sv : null, lbl;
+  if (S) lbl = S.intraday ? (S.day === etToday() ? '今天' : `最近交易日 ${S.day.slice(5)}`) : RLABEL[me.sr] || '';
+  else { const a = Math.max(0, d.c.length - 22), q = pack(d.d.slice(a).map(toTs), d.c.slice(a)); S = { ...q, base: q.p[0] }; lbl = RLABEL['1月']; }
+  const P = S.p, base = S.base, n = P.length;
+  if (n > 1 && ok(base) && base > 0) {
+    const rc = (P.at(-1) / base - 1) * 100, col = rc >= 0 ? U : D;
+    const w2 = txt(lbl, X0, 736, `500 34px ${SANS}`, '#c9cfdc');
+    txt(`${arrow(rc)} ${sp(rc)}`, X0 + w2 + 20, 738, `700 42px ${MONO}`, col);
+    const top = 790, bot = 1130, lo = Math.min(base, ...P), hi = Math.max(base, ...P), k = hi - lo || 1;
+    const d0 = S.intraday ? S.t[0] - S.t[0] % 86400 + 34200 : 0; // 1天按 9:30–16:00 铺横轴
+    const xs = P.map((_, j) => X0 + (S.intraday ? Math.min(1, Math.max(0, (S.t[j] - d0) / 23400)) : j / (n - 1)) * (X1 - X0));
+    const ys = P.map(v => bot - (v - lo) / k * (bot - top));
+    const fill = g.createLinearGradient(0, top, 0, bot); fill.addColorStop(0, col + '59'); fill.addColorStop(1, col + '00');
+    g.beginPath(); g.moveTo(xs[0], bot); xs.forEach((x, j) => g.lineTo(x, ys[j])); g.lineTo(xs.at(-1), bot); g.closePath(); g.fillStyle = fill; g.fill();
+    const by = bot - (base - lo) / k * (bot - top);
+    g.setLineDash([10, 10]); g.beginPath(); g.moveTo(X0, by); g.lineTo(X1, by); g.strokeStyle = '#6b7488'; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
+    g.beginPath(); xs.forEach((x, j) => j ? g.lineTo(x, ys[j]) : g.moveTo(x, ys[j])); g.strokeStyle = col; g.lineWidth = 5; g.lineJoin = 'round'; g.stroke();
+    C(xs.at(-1), ys.at(-1), 12, '#0b0e14'); C(xs.at(-1), ys.at(-1), 8, col);
+  }
+  // 底部
+  g.fillStyle = '#252c3b'; g.fillRect(X0, 1196, X1 - X0, 2);
+  txt('stock.smartpanda.sg', X0, 1258, `700 36px ${SANS}`, '#c9cfdc');
+  txt('仅供参考，不构成投资建议', X1, 1256, `400 26px ${SANS}`, '#98a0b2', 'right');
+  txt(`免费延迟数据 · 最新交易日 ${d.d[i]}（美股日期）`, X0, 1306, `400 24px ${SANS}`, '#98a0b2');
+  return new Promise((res, rej) => el.toBlob(b => b ? res(b) : rej(new Error('toBlob')), 'image/png'));
+}
+const save = (blob, name) => { // 触发下载
+  const url = URL.createObjectURL(blob);
+  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 
 // 估值/风险标签：[文字, 样式]
 const TG = { low: ['偏低', 'low'], ok: ['正常', 'good'], hi: ['偏高', 'warn'], good: ['好', 'good'], mid: ['一般', 'ok'], bad: ['差', 'bad'] };
@@ -746,7 +872,7 @@ function drawMetrics() {
 const toTs = t => typeof t === 'number' ? t : Date.parse(t + 'T00:00:00Z') / 1000;
 const RLABEL = { '1天': '今天', '1月': '近 1 个月', '3月': '近 3 个月', '1年': '近 1 年', '5年': '近 5 年' };
 const LT = LC.LineType || { Simple: 0, Curved: 2 };
-const MKC = '#8da2c0'; // 大盘对比线：灰蓝，和涨跌色区分开
+const MKC = () => cv('--mkc'); // 大盘对比线：灰蓝，和涨跌色区分开（随主题变深浅）
 const PRICE = { type: 'price', precision: 2, minMove: 0.01 };
 const PCT = { type: 'custom', minMove: 0.01, formatter: x => (x > 0 ? '+' : '') + x.toFixed(2) + '%' };
 const etHM = t => new Date(t * 1000).toISOString().slice(11, 16); // 1天的时间戳本身就是美东墙钟时间（服务端按 UTC 存）
@@ -842,19 +968,20 @@ function sChart(me) {
   if (me.schart) return me.schart;
   const el = $('#schart'), mobile = !matchMedia('(min-width: 768px)').matches;
   const c = me.schart = mkChart(el, {
-    layout: { background: { color: 'transparent' }, textColor: '#aab2c3', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: mobile ? 12 : 13, attributionLogo: false },
-    grid: { vertLines: { visible: false }, horzLines: { color: '#1a2030' } },
+    layout: { background: { color: 'transparent' }, fontFamily: 'ui-monospace,Menlo,monospace', fontSize: mobile ? 12 : 13, attributionLogo: false },
+    grid: { vertLines: { visible: false } },
     rightPriceScale: { borderVisible: false, minimumWidth: mobile ? 56 : 64, scaleMargins: { top: 0.16, bottom: 0.14 } }, // 上下留白给“最高/最低”标签
     timeScale: { borderVisible: false, fixLeftEdge: true, fixRightEdge: true, lockVisibleTimeRangeOnResize: true, minBarSpacing: 0.1, // 5 年 ~1260 点也能整段放下
       tickMarkFormatter: t => me.sv?.intraday ? etHM(t) : null },
-    crosshair: { mode: LC.CrosshairMode.Magnet, vertLine: { color: '#7d869a', width: 1, style: LC.LineStyle.Solid, labelVisible: false }, horzLine: { visible: false, labelVisible: false } },
+    crosshair: { mode: LC.CrosshairMode.Magnet, vertLine: { width: 1, style: LC.LineStyle.Solid, labelVisible: false }, horzLine: { visible: false, labelVisible: false } },
     // 图表库自己的手势只留鼠标拖动平移；滚轮/触摸都在 bindTouch 里处理，不拦页面滚动
     handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: false, vertTouchDrag: false },
     handleScale: { mouseWheel: false, pinch: false, axisPressedMouseMove: false, axisDoubleClickReset: false },
     kineticScroll: { touch: false, mouse: false },
   });
-  me.sser = c.addSeries(LC.AreaSeries, { lineWidth: 2.5, priceLineVisible: false, crosshairMarkerRadius: 5, crosshairMarkerBorderColor: '#0b0e14', crosshairMarkerBorderWidth: 2, priceFormat: PRICE });
-  me.sline = me.sser.createPriceLine({ price: 0, color: '#6b7488', lineStyle: LC.LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, axisLabelColor: '#3a4256', axisLabelTextColor: '#e5e8ef', title: '起点' });
+  me.sser = c.addSeries(LC.AreaSeries, { lineWidth: 2.5, priceLineVisible: false, crosshairMarkerRadius: 5, crosshairMarkerBorderWidth: 2, priceFormat: PRICE });
+  me.sline = me.sser.createPriceLine({ price: 0, lineStyle: LC.LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: '起点' });
+  sTheme(me);
   me.mser = null;
   c.subscribeCrosshairMove(p => { // 鼠标；触摸时由 bindTouch 驱动，这里忽略
     if (me.touch) return;
@@ -867,9 +994,23 @@ function sChart(me) {
   return c;
 }
 
+// 简易图里跟主题走的颜色：建图时和切换主题时都调用（applyOptions 是深合并）
+function sTheme(me) {
+  me.schart.applyOptions({ layout: { textColor: cv('--ct') }, grid: { horzLines: { color: cv('--cg') } }, crosshair: { vertLine: { color: cv('--cx') } } });
+  me.sser.applyOptions({ crosshairMarkerBorderColor: cv('--card') });
+  me.sline.applyOptions({ color: cv('--pl'), axisLabelColor: cv('--plb'), axisLabelTextColor: cv('--plt') });
+}
+// 切换主题（手动或系统跟随）：CSS 部分自动生效；涨跌色写回 html，图表重设颜色 / 重建
+function retheme() {
+  applyColors();
+  const me = CUR; if (!me?.d) return; // 首页/板块页全是 CSS 变量，不用管
+  if (me.schart) { sTheme(me); if (me.sv) renderSimple(me, me.sv, me.sv.M, me.sr, true); }
+  if ($('#pro') && !$('#pro').hidden) drawAll();
+}
+
 function renderSimple(me, S, M, r, keep) {
   const z = keep && me.schart && $('#sreset') && !$('#sreset').hidden ? me.schart.timeScale().getVisibleLogicalRange() : null; // 后台刷新：用户缩放过就保留
-  const c = sChart(me), [U, D] = colors(), last = S.p.at(-1), col = last >= S.base ? U : D;
+  const c = sChart(me), [U, D] = colors(), last = S.p.at(-1), col = last >= S.base ? U : D, mkc = MKC();
   S.v = M ? S.p.map(x => (x / S.base - 1) * 100) : S.p; // 对比时换成相对起点的 %
   const data = S.t.map((t, i) => ({ time: t, value: S.v[i] }));
   if (S.intraday) { // 空白占位把横轴铺满 9:30–16:00（美东）
@@ -881,13 +1022,14 @@ function renderSimple(me, S, M, r, keep) {
   let hi = 0, lo = 0;
   S.p.forEach((x, i) => { if (x > S.p[hi]) hi = i; if (x < S.p[lo]) lo = i; });
   S.hiI = hi; S.loI = lo !== hi ? lo : null; S.M = M;
-  me.sv = S; me.hi = -1;
+  me.sv = S; me.sr = r; me.hi = -1;
   me.sser.applyOptions({ lineColor: col, topColor: col + '55', bottomColor: col + '00', lineType: S.t.length <= 100 ? LT.Curved : LT.Simple, priceFormat: M ? PCT : PRICE });
   me.sser.setData(data);
   me.sline.applyOptions({ price: M ? 0 : S.base, title: S.intraday ? '昨收' : '起点' });
   if (M) {
     M.v = M.p.map(x => (x / M.base - 1) * 100);
-    me.mser ??= c.addSeries(LC.LineSeries, { color: MKC, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4, crosshairMarkerBorderColor: '#0b0e14', priceFormat: PCT });
+    me.mser ??= c.addSeries(LC.LineSeries, { lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4, priceFormat: PCT });
+    me.mser.applyOptions({ color: mkc, crosshairMarkerBorderColor: cv('--card') });
     me.mser.setData(M.t.map((t, i) => ({ time: t, value: M.v[i] })));
   } else if (me.mser) { c.removeSeries(me.mser); me.mser = null; }
   c.applyOptions({ timeScale: { timeVisible: !!S.intraday, secondsVisible: false } });
@@ -895,7 +1037,7 @@ function renderSimple(me, S, M, r, keep) {
   placeHL(me);
 
   const mn = M ? MKT.find(x => x[0] === me.mkt)?.[1] || me.mkt : '', bl = S.intraday ? '昨收' : '起点';
-  const tip = $('#ctip'), rows = M ? [['我的股票', col], [mn, MKC]] : [null];
+  const tip = $('#ctip'), rows = M ? [['我的股票', col], [mn, mkc]] : [null];
   tip.innerHTML = `<div class="d"></div>${rows.map(x => `<div class="r">${x ? `<i style="background:${x[1]}"></i><span class="n">${esc(x[0])}</span>` : ''}<b class="v"></b><b class="c"></b></div>`).join('')}`;
   me.tipR = { d: tip.firstChild, r: [...tip.querySelectorAll('.r')].map(x => [x.querySelector('.v'), x.querySelector('.c')]) };
 
@@ -903,7 +1045,7 @@ function renderSimple(me, S, M, r, keep) {
   const lbl = S.intraday ? (S.day === etToday() ? '今天' : `最近交易日 ${S.day.slice(5)}`) : RLABEL[r];
   $('#rsum').innerHTML = `<span>${lbl}</span><b class="${cls(chg)}">${arrow(chg)} ${sp(chg)}</b><span class="mute mono">（${bl} ${f2(S.base)} → 现价 ${f2(last)}）</span>`
     + (M ? `<span class="mute">${esc(mn)} <b class="mk ${cls(mk)}">${sp(mk)}</b></span>` : '');
-  $('#rhead').innerHTML = M ? `<span class="slg"><i style="background:${col}"></i>我的股票 ${esc(me.sym.replace('^', ''))}</span><span class="slg"><i style="background:${MKC}"></i>${esc(mn)}</span>` : HINT;
+  $('#rhead').innerHTML = M ? `<span class="slg"><i style="background:${col}"></i>我的股票 ${esc(me.sym.replace('^', ''))}</span><span class="slg"><i style="background:${mkc}"></i>${esc(mn)}</span>` : HINT;
   const notes = [S.intraday ? '时间为美东时间，虚线是昨收（上一交易日收盘价）。' : '虚线是区间起点的价格。'];
   if (S.intraday && S.day !== etToday()) notes.push(`现在不在交易时段，显示的是最近一个交易日（${S.day}）。`);
   if (S.short) notes.push('上市时间较短，按已有数据显示。');
@@ -1093,12 +1235,12 @@ function mkChart(el, extra = {}) {
   const mobile = matchMedia('(max-width: 767px)').matches;
   const c = LC.createChart(el, {
     autoSize: true, // 内部 ResizeObserver：窗口缩放/旋转自动适配
-    layout: { background: { color: 'transparent' }, textColor: '#98a0b2', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: mobile ? 10 : 11,
-      attributionLogo: false, panes: { separatorColor: '#252c3b' } },
-    grid: { vertLines: { color: '#1a2030' }, horzLines: { color: '#1a2030' } },
+    layout: { background: { color: 'transparent' }, textColor: cv('--mute'), fontFamily: 'ui-monospace,Menlo,monospace', fontSize: mobile ? 10 : 11,
+      attributionLogo: false, panes: { separatorColor: cv('--line') } },
+    grid: { vertLines: { color: cv('--cg') }, horzLines: { color: cv('--cg') } },
     rightPriceScale: { borderVisible: false, minimumWidth: mobile ? 48 : 64 },
     timeScale: { borderVisible: false, fixLeftEdge: true, fixRightEdge: true },
-    crosshair: { mode: LC.CrosshairMode.Normal, vertLine: { labelBackgroundColor: '#2a3142' }, horzLine: { labelBackgroundColor: '#2a3142' } },
+    crosshair: { mode: LC.CrosshairMode.Normal, vertLine: { labelBackgroundColor: cv('--cl') }, horzLine: { labelBackgroundColor: cv('--cl') } },
     handleScroll: { vertTouchDrag: false }, // 竖向滑动交给页面滚动，手指在图上也能翻页
     localization: { locale: 'zh-CN', dateFormat: 'yyyy-MM-dd' },
     ...extra,
@@ -1114,11 +1256,11 @@ function drawMain() {
   const c = CUR.chart = mkChart($('#chart'));
   const T = i => d.d[i], idx = [...Array(b - a).keys()].map(k => k + a);
   const candles = c.addSeries(LC.CandlestickSeries, {
-    upColor: U, downColor: D, wickUpColor: U, wickDownColor: D, borderVisible: false, priceLineColor: '#98a0b2',
+    upColor: U, downColor: D, wickUpColor: U, wickDownColor: D, borderVisible: false, priceLineColor: cv('--mute'),
   });
   candles.setData(idx.map(i => ({ time: T(i), open: d.o[i], high: d.h[i], low: d.l[i], close: d.c[i] })));
   for (const k of ui.mas) {
-    const s = c.addSeries(LC.LineSeries, { color: MA[k][1], lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+    const s = c.addSeries(LC.LineSeries, { color: cv(MA[k][1]), lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
     s.setData(idx.map(i => d[k][i] == null ? { time: T(i) } : { time: T(i), value: d[k][i] }));
   }
   const v = c.addSeries(LC.HistogramSeries, { priceFormat: { type: 'volume' }, priceScaleId: 'vol', priceLineVisible: false, lastValueVisible: false }, 1);
@@ -1131,7 +1273,7 @@ function drawMain() {
     const el = $('#lg'); if (!el) return;
     el.innerHTML = `<span>${d.d[i]}</span><span>开 <b>${f2(d.o[i])}</b></span><span>高 <b>${f2(d.h[i])}</b></span><span>低 <b>${f2(d.l[i])}</b></span>
       <span>收 <b class="${cls(d.chg[i])}">${f2(d.c[i])}</b></span><span class="${cls(d.pct[i])}">${sp(d.pct[i])}</span><span>量 <b>${vol(d.v[i])}</b></span>
-      ${ui.mas.map(k => `<span style="color:${MA[k][1]}">${MA[k][0]} ${f2(d[k][i])}</span>`).join('')}`;
+      ${ui.mas.map(k => `<span style="color:var(${MA[k][1]})">${MA[k][0]} ${f2(d[k][i])}</span>`).join('')}`;
   };
   legend(b - 1);
   c.subscribeCrosshairMove(p => legend(p.time && pos[p.time] != null ? pos[p.time] : b - 1));
@@ -1182,11 +1324,11 @@ function drawTab() {
       s.setData(r.map(i => d[k][i] == null ? { time: T(i) } : { time: T(i), value: d[k][i] }));
       return s;
     };
-    const rl = line('rsi', '#c084fc', 0);
-    for (const p of [70, 30]) rl.createPriceLine({ price: p, color: '#4b5466', lineStyle: LC.LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
+    const rl = line('rsi', cv('--ma50'), 0);
+    for (const p of [70, 30]) rl.createPriceLine({ price: p, color: cv('--cref'), lineStyle: LC.LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
     const hist = c.addSeries(LC.HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, 1);
     hist.setData(r.map(i => ({ time: T(i), value: d.macd[i] ?? 0, color: ((d.macd[i] ?? 0) >= 0 ? U : D) + 'aa' })));
-    line('dif', '#f5a524', 1); line('dea', '#3b82f6', 1);
+    line('dif', cv('--ma5'), 1); line('dea', cv('--ma20'), 1);
     c.panes()[1]?.setStretchFactor(0.8);
     c.timeScale().fitContent();
   } else if (CUR.tab === 'cmp') {
@@ -1210,11 +1352,11 @@ async function drawCmp() {
   const n = RANGES[ui.rng], last = [];
   all.forEach((d, k) => {
     const len = d.c.length, a = Math.max(0, len - n), base = d.c[a > 0 ? a - 1 : a];
-    const s = c.addSeries(LC.LineSeries, { color: CMPC[k], lineWidth: 2, priceLineVisible: false,
+    const s = c.addSeries(LC.LineSeries, { color: cv(CMPC[k]), lineWidth: 2, priceLineVisible: false,
       priceFormat: { type: 'custom', formatter: x => x.toFixed(2) + '%' } });
     const pts = d.d.slice(a).map((t, i) => ({ time: t, value: (d.c[a + i] / base - 1) * 100 })).filter(p => ok(p.value));
     s.setData(pts);
-    last.push([d.sym, pts.at(-1)?.value, CMPC[k]]);
+    last.push([d.sym, pts.at(-1)?.value, cv(CMPC[k])]);
   });
   c.timeScale().fitContent();
   $('#lg3').innerHTML = last.map(([s, v, col]) => `<span><i class="dot" style="background:${col}"></i>${esc(s.replace('^', ''))} <b class="${cls(v)}">${sp(v)}</b></span>`).join('');
@@ -1293,10 +1435,35 @@ const ACT = {
       <div class="opts" style="grid-template-columns:1fr 1fr">
         <button class="o ${ME.color !== 'cn' ? 'on' : ''}" data-act="color" data-v="us">绿涨红跌</button>
         <button class="o ${ME.color === 'cn' ? 'on' : ''}" data-act="color" data-v="cn">红涨绿跌</button></div>
+      <div class="mute" style="font-size:13px;margin-top:8px">外观</div>
+      <div class="opts" role="group" aria-label="外观">${[['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']].map(([k, t]) =>
+        `<button class="o ${themePref() === k ? 'on' : ''}" data-act="theme" data-v="${k}" aria-pressed="${themePref() === k}">${t}</button>`).join('')}</div>
       <button class="o" data-act="tour">重新查看引导</button>
       <button class="o" data-act="close">关闭</button>`, '设置');
   },
   color({ v }) { ME.color = v; closeSheet(); saveMe(); route(); },
+  theme({ v }, btn) { // 立即生效，弹层不关，方便来回对比
+    try { localStorage.theme = v; } catch {}
+    applyTheme();
+    btn.parentNode.querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === btn); x.setAttribute('aria-pressed', x === btn); });
+  },
+  async share() {
+    const me = CUR; if (!me?.d) return toast('数据还在加载，请稍等');
+    if (me.sharing) return;
+    me.sharing = true; toast('生成中…');
+    const s = me.sym.replace('^', ''), name = `${s}-panda.png`, i = me.d.c.length - 1, p = me.d.pct[i];
+    try {
+      const blob = await shareCard(me), file = new File([blob], name, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: `${s} · Panda 看盘`, text: `${s} 现价 ${f2(me.d.c[i])} 美元${ok(p) ? `，今天 ${sp(p)}` : ''}（Panda 看盘）`, url: `${location.origin}/#/s/${enc(me.sym)}` });
+          return void $('.toast')?.remove();
+        } catch (e) { if (e?.name === 'AbortError') return void $('.toast')?.remove(); } // 用户取消；其他错误（手势超时等）退回下载
+      }
+      save(blob, name); toast('图片已下载');
+    } catch { toast('图片没生成出来，请稍后再试'); }
+    finally { me.sharing = false; }
+  },
   close: closeSheet,
   tour() { closeSheet(); tour(0); },
   tnext() { tour(TOUR.i + 1); },
@@ -1372,9 +1539,7 @@ const ACT = {
     const ks = ['o', 'h', 'l', 'c', 'chg', 'pct', 'amp', 'v', 'amt', 'ma5', 'ma20', 'ma50', 'rsi'];
     const rows = [];
     for (let i = b - 1; i >= a; i--) rows.push([d.d[i], ...ks.map(k => d[k][i] == null ? '' : k === 'v' ? d[k][i] : d[k][i].toFixed(2))].join(','));
-    const url = URL.createObjectURL(new Blob(['﻿' + head + '\n' + rows.join('\n')], { type: 'text/csv' })); // BOM：Excel 打开中文不乱码
-    Object.assign(document.createElement('a'), { href: url, download: `${sym.replace('^', '')}_${ui.rng}.csv` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    save(new Blob(['﻿' + head + '\n' + rows.join('\n')], { type: 'text/csv' }), `${sym.replace('^', '')}_${ui.rng}.csv`); // BOM：Excel 打开中文不乱码
   },
 };
 
@@ -1448,7 +1613,7 @@ document.addEventListener('scroll', e => {
 }, true);
 // 先把持久缓存读进内存再画首屏（IndexedDB 通常几十毫秒；最多等 0.8 秒，超时就先画骨架，读完的缓存下次请求时再用）
 Promise.race([cacheBoot(), new Promise(r => setTimeout(r, 800))]).then(() => {
-  migrate(); loadQ(); route();
+  applyTheme(); migrate(); loadQ(); route();
   if (!localStorage.tour) setTimeout(() => tour(0), 1200);
   setTimeout(() => prefetchRound().catch(() => {}), 4000);
 });
