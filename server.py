@@ -1,7 +1,7 @@
 """美股看盘后端：python server.py  →  http://localhost:8501
 标准库 http.server + yfinance；前端是 static/ 下的静态文件。只看数据，不接券商。
 无登录、不存任何用户数据（自选/分组/颜色在访客浏览器 localStorage）。
-公开接口只有 GET /api/quotes、/api/history、/api/series、/api/info、/api/detail（详情页一次拿齐）：代码白名单正则、每 IP 限流、缓存 5 分钟，只拉 yfinance。
+公开接口只有 GET /api/quotes、/api/history、/api/series、/api/info、/api/detail（详情页一次拿齐）、/api/board（首页涨跌榜/七巨头/新闻，只用本地已有缓存）：代码白名单正则、每 IP 限流、缓存 5 分钟，只拉 yfinance。
 """
 import functools
 import gzip
@@ -237,10 +237,8 @@ def rcache(fn):
     return w
 
 
-@rcache
-def quote(t: str):
-    df, ts, stale = load(t)
-    if df.empty:
+def _quote_body(t, df, ts, stale):
+    if df is None or getattr(df, "empty", True):
         return None
     f = add_cols(df)
     last = f.iloc[-1]
@@ -256,6 +254,88 @@ def quote(t: str):
         "hi52": r2(hi), "lo52": r2(lo), "pos52": r2(pos52(last["Close"], lo, hi)),
         "short": bool(f.index[0] > f.index[-1] - pd.Timedelta(days=365)),
     }
+
+
+@rcache
+def quote(t: str):
+    df, ts, stale = load(t)
+    return _quote_body(t, df, ts, stale)
+
+
+def peek_quote(t: str):
+    """只用本地已有行情（内存结果或 parquet），不触发 yfinance。首页榜单避免把冷门股票临时拉一遍。"""
+    f = CACHE / f"{t}.parquet"
+    try:
+        m = f.stat().st_mtime
+    except OSError:
+        m = 0
+    hit = _RC.get(("quote", t))
+    if hit and (not m or hit[0] == m):
+        return hit[1]
+    if not m:
+        return None
+    try:
+        df = pd.read_parquet(f)
+    except Exception:
+        return hit[1] if hit else None
+    v = _quote_body(t, df, m, time.time() - m >= TTL)
+    if v is not None:
+        _RC[("quote", t)] = (m, v)
+    return v
+
+
+MAG7 = (("AAPL", "苹果"), ("MSFT", "微软"), ("NVDA", "英伟达"), ("AMZN", "亚马逊"),
+        ("GOOGL", "谷歌"), ("META", "Meta"), ("TSLA", "特斯拉"))
+
+
+def _row(q, zh=None):
+    if not q or q.get("pct") is None:
+        return None
+    out = {"s": q["sym"], "n": q.get("name") or q["sym"], "price": q.get("price"), "pct": q["pct"],
+           "chg": q.get("chg"), "spark": [x for x in (q.get("spark") or []) if x is not None]}
+    if zh:
+        out["zh"] = zh
+    return out
+
+
+def home_board():
+    """首页下方模块：220 只板块股票的涨跌前 5、七巨头一览、QQQ/VOO 相关新闻。全部来自已有缓存。"""
+    def go():
+        qqq = peek_quote("QQQ")
+        day = qqq.get("date") if qqq else None
+        rows = []
+        for t in seed_names():
+            q = peek_quote(t)
+            if not q or q.get("pct") is None:
+                continue
+            if day and q.get("date") != day:
+                continue
+            r = _row(q)
+            if r:
+                rows.append(r)
+        rows.sort(key=lambda x: x["pct"], reverse=True)
+        up = [x for x in rows if x["pct"] > 0][:5]
+        down = [x for x in reversed(rows) if x["pct"] < 0][:5]
+        mag = []
+        for s, zh in MAG7:
+            q = peek_quote(s)
+            r = _row(q, zh) if q else None
+            if r:
+                mag.append(r)
+        news_out, seen = [], set()
+        for s in ("QQQ", "VOO"):
+            for n in (news(s) or []):
+                u = n.get("u") or ""
+                if u in seen:
+                    continue
+                seen.add(u)
+                news_out.append(n)
+                if len(news_out) == 5:
+                    break
+            if len(news_out) == 5:
+                break
+        return {"date": day, "n": len(rows), "up": up, "down": down, "mag7": mag, "news": news_out}
+    return memo("home_board", 180, go)
 
 
 @rcache
@@ -373,7 +453,7 @@ def build_ver() -> str:
 
 def static_file(f: Path):
     """静态文件和它的 gzip 结果按 (路径, mtime, size[, 版本]) 缓存在内存，文件改了才重读重压。
-    index.html 里的 /app.js、/lwc.js 会被改写成带 ?v=版本 的地址，并带上 <meta name=build>。"""
+    index.html 里的 /app.js、/lwc.js、favicon 和 apple-touch 会被改写成带 ?v=版本 的地址，并带上 <meta name=build>。"""
     st = f.stat()
     ver = build_ver() if f.name == "index.html" else ""
     sig = (st.st_mtime_ns, st.st_size, ver) if ver else (st.st_mtime_ns, st.st_size)
@@ -382,7 +462,7 @@ def static_file(f: Path):
         return hit
     raw = f.read_bytes()
     if ver:
-        for n in ("app.js", "lwc.js"):
+        for n in ("app.js", "lwc.js", "favicon.svg", "apple-touch-icon.png"):
             raw = raw.replace(f'"/{n}"'.encode(), f'"/{n}?v={ver}"'.encode())
         raw = raw.replace(b"<head>", f'<head><meta name="build" content="{ver}">'.encode(), 1)
     gz = gzip.compress(raw, 9, mtime=0) if f.suffix in GZ_EXT and len(raw) > 1024 else None
@@ -471,6 +551,10 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/news":
             s = self.syms(q)
             return self.send(200, news(s[0]) or [] if s else [], cache="private, max-age=300")
+        if u.path == "/api/board":
+            d = home_board()
+            return self.send(200, d or {"date": None, "n": 0, "up": [], "down": [], "mag7": [], "news": []},
+                             cache="private, max-age=60, stale-while-revalidate=300")
         if u.path == "/api/detail":
             s = self.syms(q)
             d = detail(s[0]) if s else None

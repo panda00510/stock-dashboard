@@ -440,10 +440,21 @@ function home() {
         <nav class="heat" id="heat" aria-label="板块热力图：各板块今天平均涨跌"></nav>
         <p class="hnote">颜色越深涨跌越多 · 各板块取市值前 20 平均</p>
       </section>
+    </div>
+    <div class="hmore" id="hmore">
+      <section class="box sess" id="sess" aria-label="美股交易时间"></section>
+      <section class="box tip" id="tip" aria-label="小知识"></section>
+      <section class="box movers" id="movers" hidden></section>
+      <section class="box mag7" id="mag7" hidden></section>
+      <section class="box news" id="hnews" hidden></section>
     </div>`);
+  drawSess();
+  drawTip();
+  armSess();
   drawMarket('loading');
   if (SECT) fillSec();
   quotesSWR('home', allSyms(), NAV, drawQuotes); // 仍拉自选报价：和自选页共用 home 缓存，预取逻辑不变
+  lazyHome(); // 涨跌榜 / 七巨头 / 新闻：先画首屏，再读缓存并后台更新
 }
 
 function watchPage() {
@@ -463,6 +474,7 @@ function watchPage() {
 function drawQuotes(st) { // 首页或自选在场时各画各的，一次报价刷新两边都能用
   if ($('#mkt') || $('#strip') || $('#heat')) drawMarket(st);
   if ($('#list')) drawWatch(st);
+  if ($('#movers') || $('#mag7')) drawHomeFromQ();
 }
 
 function drawMarket(st) {
@@ -545,6 +557,178 @@ function drawMkt(st = MKST) {
   setHtml(hm, tiles.map(t => { const s = t.s, share = t.w * t.h / (W * Hh), sz = share > 0.13 ? 'l' : share > 0.07 ? 'm' : 's';
     return `<a href="#/sectors/${enc(s.k)}" data-s="${sz}" class="${ok(s.avg) ? lvl(s.avg) : 'na'}" style="left:${(t.x / W * 100).toFixed(2)}%;top:${(t.y / Hh * 100).toFixed(2)}%;width:${(t.w / W * 100).toFixed(2)}%;height:${(t.h / Hh * 100).toFixed(2)}%" aria-label="${esc(s.cn)}板块，${ok(s.avg) ? '今天平均' + mv(s.avg) : '暂无今天的数据'}">
     <b>${esc(s.cn)}</b>${ok(s.avg) ? `<span class="mono">${sp(s.avg)}</span>` : ''}</a>`; }).join(''));
+}
+
+// ---------- 首页下方：交易时段、小知识、涨跌榜、七巨头、新闻（后三块懒加载） ----------
+const MAG7 = [['AAPL', '苹果'], ['MSFT', '微软'], ['NVDA', '英伟达'], ['AMZN', '亚马逊'], ['GOOGL', '谷歌'], ['META', 'Meta'], ['TSLA', '特斯拉']];
+const TIPS = [
+  '这里的报价是免费延迟数据，一般比交易所慢大约 15 分钟，不是即时成交价。',
+  '「较上一交易日」是和上一个美股交易日的收盘价相比，不是和今天早盘相比。',
+  '热力图的颜色，是各行业市值最大的 20 只股票今天平均涨跌，不是这个行业的全部股票。',
+  'QQQ、VOO、DIA 是指数基金，用来看纳指、标普、道指这三大指数的整体涨跌。',
+  'VIX 常被叫做「恐慌指数」：数字升高，通常表示市场波动在变大，不是某只股票的涨跌。',
+  '美股的开盘和收盘按美国东部时间计算；新加坡看到的钟点会随美国夏令时变化。',
+  '板块排行只覆盖各行业市值前 20 只，方便快速浏览，并不代表这个行业的每一家公司。'
+];
+let sessT = 0, HOMEB = null; // HOMEB：/api/board 最近一次结果，和本地 Q 互补
+
+function tzParts(tz, d = new Date()) {
+  const p = {};
+  for (const { type, value } of new Intl.DateTimeFormat('en-GB', {
+    timeZone: tz, hourCycle: 'h23', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+  }).formatToParts(d)) p[type] = value;
+  return p;
+}
+function nyWall(y, m, d, hh, mm) { // 美东墙上时间 → 时间戳（处理夏令时）
+  const guess = Date.UTC(y, m - 1, d, hh, mm);
+  const p = tzParts('America/New_York', new Date(guess));
+  const asIf = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  return guess + (Date.UTC(y, m - 1, d, hh, mm) - asIf);
+}
+function nextOpen(now) {
+  const p = tzParts('America/New_York', now);
+  let y = +p.year, m = +p.month, d = +p.day;
+  const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday);
+  const open = nyWall(y, m, d, 9, 30), close = nyWall(y, m, d, 16, 0);
+  if (wd >= 1 && wd <= 5 && now < close) return { open, close, today: now < open };
+  // 下一交易日 9:30（按星期，未计入美国节假日）
+  let add = wd === 5 ? 3 : wd === 6 ? 2 : 1;
+  const n = new Date(Date.UTC(y, m - 1, d + add, 15)); // 只用来进位日历日
+  const q = tzParts('America/New_York', new Date(nyWall(y, m, d, 12, 0) + add * 864e5));
+  const o = nyWall(+q.year, +q.month, +q.day, 9, 30);
+  return { open: o, close: nyWall(+q.year, +q.month, +q.day, 16, 0), today: false };
+}
+function sgWhen(ts) {
+  return new Date(ts).toLocaleString('zh-CN', { timeZone: 'Asia/Singapore', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+function waitStr(ms) {
+  const m = Math.max(0, Math.round(ms / 60e3));
+  if (m < 60) return m + ' 分钟';
+  const h = (m / 60) | 0, mm = m % 60;
+  return mm ? `${h} 小时 ${mm} 分钟` : `${h} 小时`;
+}
+function sessHtml() {
+  const now = new Date(), nx = nextOpen(now);
+  const p = tzParts('America/New_York', now);
+  const weekend = p.weekday === 'Sat' || p.weekday === 'Sun';
+  const openNow = !weekend && now >= nx.open && now < nx.close && nx.today !== false && now < nx.close;
+  // nextOpen 在开盘时段返回 today: now < open（false 当已开盘）；用更直白的判断
+  const todaysOpen = nyWall(+p.year, +p.month, +p.day, 9, 30);
+  const todaysClose = nyWall(+p.year, +p.month, +p.day, 16, 0);
+  const isWeekday = !weekend;
+  let kind = 'off', title, sub;
+  if (isWeekday && now >= todaysOpen && now < todaysClose) {
+    kind = 'on'; title = '美股开盘中';
+    sub = `常规交易将于新加坡时间 ${sgWhen(todaysClose)} 收盘。未计入美国节假日休市。`;
+  } else if (isWeekday && now < todaysOpen) {
+    kind = 'wait'; title = '美股今日尚未开盘';
+    sub = `常规交易新加坡时间 ${sgWhen(todaysOpen)} 开盘，${sgWhen(todaysClose)} 收盘。距开盘还有 ${waitStr(todaysOpen - now)}。未计入美国节假日休市。`;
+  } else {
+    kind = 'off'; title = weekend ? '周末休市' : '美股已收盘';
+    sub = `下一场常规交易：新加坡时间 ${sgWhen(nx.open)} 开盘，${sgWhen(nx.close)} 收盘。未计入美国节假日休市。`;
+  }
+  return `<div class="sess-row"><i class="sess-dot ${kind}" aria-hidden="true"></i><div><b>${title}</b><p>${esc(sub)}</p></div></div>`;
+}
+function drawSess() { const el = $('#sess'); if (el) setHtml(el, sessHtml()); }
+function armSess() {
+  clearInterval(sessT);
+  sessT = setInterval(() => { if ($('#sess')) drawSess(); else clearInterval(sessT); }, 30e3);
+}
+function drawTip() {
+  const el = $('#tip'); if (!el) return;
+  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' });
+  const n = day.split('-').reduce((a, s) => a + Number(s), 0);
+  setHtml(el, `<div class="hh"><b>小知识</b><span>帮你看懂页面上的数字</span></div><p>${esc(TIPS[n % TIPS.length])}</p>`);
+}
+
+function lazyHome() {
+  const cached = cget('homeboard', 864e5);
+  if (cached?.v) { HOMEB = cached.v; drawHomeBoard(HOMEB); }
+  else drawHomeFromQ();
+  idle(() => {
+    if (!$('#hmore')) return;
+    swr('homeboard', () => api('/api/board', 1, 'low'), {
+      fresh: 180e3, maxAge: 864e5, live: () => !!$('#hmore'),
+      onData: v => { if (v && typeof v === 'object') { HOMEB = v; drawHomeBoard(v); } }
+    }).catch(() => { if ($('#hmore') && !HOMEB) drawHomeFromQ(); });
+  });
+}
+function sectorQuotes() { // 本地已有、且与 QQQ 同一交易日的板块股票报价
+  const day = Q.QQQ?.date, out = [];
+  if (!day || !SECT) return out;
+  for (const sec of SECT.sectors || []) for (const x of sec.list) {
+    const q = Q[x.s];
+    if (q?.date === day && ok(q.pct)) out.push({ s: x.s, n: q.name || x.n || x.s, price: q.price, pct: q.pct, chg: q.chg, spark: q.spark || [] });
+  }
+  return out;
+}
+function drawHomeFromQ() {
+  if (HOMEB && (HOMEB.n >= 50 || !SECT)) return drawHomeBoard(HOMEB); // 服务端榜更齐时以它为准
+  const rows = sectorQuotes();
+  if (!rows.length) return;
+  rows.sort((a, b) => b.pct - a.pct);
+  drawHomeBoard({
+    date: Q.QQQ?.date, n: rows.length,
+    up: rows.filter(x => x.pct > 0).slice(0, 5),
+    down: rows.filter(x => x.pct < 0).slice(-5).reverse(),
+    mag7: MAG7.map(([s, zh]) => {
+      const q = Q[s]; if (!q || !ok(q.price)) return null;
+      return { s, zh, n: q.name || s, price: q.price, pct: q.pct, spark: q.spark || [] };
+    }).filter(Boolean),
+    news: HOMEB?.news || []
+  });
+}
+function mvRow(x, i) {
+  return `<button type="button" class="mv" data-go="#/s/${enc(x.s)}" aria-label="${esc(x.s)} ${esc(x.n || '')}，${ok(x.pct) ? '今天' + sp(x.pct) : ''}">
+    <span class="rk">${i + 1}</span><span class="nm"><b>${esc(x.s)}</b><span>${esc(x.n || '')}</span></span>
+    <span class="pc mono ${cls(x.pct)}">${sp(x.pct)}</span></button>`;
+}
+function drawHomeBoard(v) {
+  const mv = $('#movers'), mg = $('#mag7'), nw = $('#hnews');
+  if (!v || (!mv && !mg && !nw)) return;
+  if (mv) {
+    const up = Array.isArray(v.up) ? v.up.filter(x => x?.s && ok(x.pct)) : [];
+    const down = Array.isArray(v.down) ? v.down.filter(x => x?.s && ok(x.pct)) : [];
+    if (!up.length && !down.length) mv.hidden = true;
+    else {
+      mv.hidden = false;
+      const n = ok(v.n) ? v.n : (up.length + down.length);
+      const note = n < 40 ? '板块报价还在到齐，这份名单可能不完整。' : `按各行业市值前 20、共 ${n} 只股票今天的涨跌排序。`;
+      setHtml(mv, `<div class="hh"><b>今日涨跌前 5</b><span>${v.date === etToday() ? '美东今天' : (v.date ? '交易日 ' + esc(String(v.date).slice(5)) : '')}</span></div>
+        <div class="cols">
+          <div>${up.length ? `<h3 class="up">涨幅靠前</h3>${up.map(mvRow).join('')}` : ''}</div>
+          <div>${down.length ? `<h3 class="dn">跌幅靠前</h3>${down.map(mvRow).join('')}` : ''}</div>
+        </div><p class="fine">${note} 仅供参考，不构成投资建议。</p>`);
+    }
+  }
+  if (mg) {
+    const L = Array.isArray(v.mag7) ? v.mag7.filter(x => x?.s && ok(x.price)) : [];
+    if (!L.length) mg.hidden = true;
+    else {
+      mg.hidden = false;
+      setHtml(mg, `<div class="hh"><b>热门大公司</b><span>七巨头 · 近一个月走势</span></div>
+        <div class="list">${L.map(x => {
+          const zh = x.zh || MAG7.find(([s]) => s === x.s)?.[1] || '';
+          return `<button type="button" class="mg" data-go="#/s/${enc(x.s)}" aria-label="${esc(zh || x.n || x.s)}，${ok(x.pct) ? '今天' + sp(x.pct) : ''}">
+            <span class="nm"><b>${esc(zh || x.s)}</b><span>${esc(x.s)}</span></span>
+            ${spark(x.spark, 'm7' + x.s)}
+            <span class="px"><b class="mono">${f2(x.price)}</b>${ok(x.pct) ? `<span class="mono ${cls(x.pct)}">${sp(x.pct)}</span>` : ''}</span>
+          </button>`;
+        }).join('')}</div>
+        <p class="fine">价格为最近一个交易日收盘（延迟数据）。小线是最近约 22 个交易日的收盘价，不是买卖建议。</p>`);
+    }
+  }
+  if (nw) {
+    const L = (Array.isArray(v.news) ? v.news : []).filter(n => typeof n?.t === 'string' && n.t && /^https:\/\//.test(n.u || '')).slice(0, 5);
+    if (!L.length) nw.hidden = true;
+    else {
+      nw.hidden = false;
+      setHtml(nw, `<h3>市场新闻</h3><ul>${L.map(n => {
+        const ts = Date.parse(n.ts), meta = [typeof n.p === 'string' && n.p ? esc(n.p) : '', ok(ts) ? ago(ts) || '刚刚' : ''].filter(Boolean).join(' · ');
+        return `<li><a href="${esc(n.u)}" target="_blank" rel="noopener noreferrer" lang="en">${esc(n.t)}</a>${meta ? `<span>${meta}</span>` : ''}</li>`;
+      }).join('')}</ul><p class="fine">新闻来自 Yahoo Finance，与 QQQ、VOO 相关，仅供了解背景，不一定是涨跌的原因</p>`);
+    }
+  }
 }
 
 function spark(arr, id) { // id 固定（按代码）：同样的数据生成同样的 HTML，刷新时 setHtml 能跳过

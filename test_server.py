@@ -47,6 +47,50 @@ assert server.file_meta(server.STATIC / "lwc.js")[1].startswith("public, max-age
 assert server.file_meta(server.STATIC / "app.js")[2] == []
 print("server ok")
 
+# peek_quote：没有本地 parquet 时不触发 load（也就不会去 Yahoo）
+import tempfile
+from pathlib import Path as _P
+_old_cache = server.CACHE
+server.CACHE = _P(tempfile.mkdtemp())
+_loads = []
+_orig_load = server.load
+server.load = lambda t: (_loads.append(t), (_orig_load(t) if False else None))[1] if False else (_loads.append(t) or None)
+try:
+    assert server.peek_quote("NOSUCHSYM") is None
+    assert _loads == []
+finally:
+    server.load = _orig_load
+    server.CACHE = _old_cache
+
+# home_board：只用 peek_quote / news 的已有数据，涨跌分离、不编造
+_orig_peek, _orig_news = server.peek_quote, server.news
+def _pk(t):
+    table = {
+        "QQQ": {"sym": "QQQ", "name": "Invesco QQQ", "date": "2026-11-27", "price": 650.0, "pct": 2.6, "spark": [1, 2, 3]},
+        "AAPL": {"sym": "AAPL", "name": "Apple", "date": "2026-11-27", "price": 270.0, "pct": 1.2, "chg": 3.0, "spark": [1, 2, 3, 4]},
+        "MSFT": {"sym": "MSFT", "name": "Microsoft", "date": "2026-11-27", "price": 490.0, "pct": 0.5, "spark": [4, 5]},
+        "NVDA": {"sym": "NVDA", "name": "NVIDIA", "date": "2026-11-27", "price": 150.0, "pct": 0.8, "spark": [8, 9]},
+        "TSLA": {"sym": "TSLA", "name": "Tesla", "date": "2026-11-27", "price": 400.0, "pct": -2.1, "spark": [3, 2]},
+        "XOM": {"sym": "XOM", "name": "Exxon", "date": "2026-11-27", "price": 110.0, "pct": -3.4, "spark": []},
+        "OLD": {"sym": "OLD", "name": "Stale", "date": "2026-11-26", "price": 1.0, "pct": 9.9, "spark": []},
+    }
+    return table.get(t)
+server.peek_quote = _pk
+server.news = lambda t: [{"t": f"Headline {t}", "u": f"https://example.com/{t}", "p": "Yahoo", "ts": "2026-11-27T12:00:00Z"}] if t in ("QQQ", "VOO") else []
+# memo 可能有旧值
+server._MEM.pop("home_board", None)
+b = server.home_board()
+assert b["date"] == "2026-11-27" and b["n"] >= 4
+assert b["up"][0]["s"] == "AAPL" and b["up"][0]["pct"] == 1.2
+assert all(x["pct"] > 0 for x in b["up"]) and all(x["pct"] < 0 for x in b["down"])
+assert b["down"][0]["pct"] <= b["down"][-1]["pct"]  # 跌幅从大到小（更负在前）
+assert "OLD" not in [x["s"] for x in b["up"] + b["down"]]  # 不同交易日不进榜
+assert [x["s"] for x in b["mag7"]] == ["AAPL", "MSFT", "NVDA", "TSLA"]
+assert len(b["news"]) == 2 and b["news"][0]["u"].startswith("https://")
+server.peek_quote, server.news = _orig_peek, _orig_news
+server._MEM.pop("home_board", None)
+print("board ok")
+
 # 防收录：所有响应带 X-Robots-Tag；/robots.txt 禁止抓取（不联网）
 import http.client
 from http.server import ThreadingHTTPServer
@@ -82,5 +126,19 @@ st, hdrs, body = http_get("/app.js", headers={"If-None-Match": etag})
 assert st == 304 and hdrs.get("X-Robots-Tag") == "noindex, nofollow" and body == b""
 st, hdrs, _ = http_get("/api/not-a-real-endpoint")
 assert st == 404 and hdrs.get("X-Robots-Tag") == "noindex, nofollow"
+
+# /api/board 形态；index.html 的 favicon 带 ?v=
+import json as _json
+_orig_board = server.home_board
+server.home_board = lambda: {"date": "2026-11-27", "n": 2, "up": [{"s": "AAPL", "n": "Apple", "price": 1, "pct": 1}], "down": [], "mag7": [], "news": []}
+st, hdrs, body = http_get("/api/board")
+assert st == 200 and hdrs.get("X-Robots-Tag") == "noindex, nofollow"
+jb = _json.loads(body)
+assert jb["date"] == "2026-11-27" and jb["up"][0]["s"] == "AAPL"
+server.home_board = _orig_board
+st, hdrs, body = http_get("/")
+assert st == 200 and b'href="/favicon.svg?v=' in body and b'href="/apple-touch-icon.png?v=' in body
+print("board http ok")
+
 httpd.shutdown()
 print("noindex ok")
