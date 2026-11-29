@@ -373,20 +373,16 @@ def detail(t: str):
 
 def secavg():
     """11 个板块（前 20 名）的当日平均涨跌，一次请求给齐：首页热力图用，免得手机逐个板块拉 20 只报价。
-    只算与 QQQ 同一交易日的报价，过半成员有数才给数；缓存 5 分钟（行情本身也是 5 分钟缓存，后台预热保证是热的）。"""
+    只用本地已有缓存（peek_quote，不触发 yfinance）。过半成员有数才给数；缓存 5 分钟。
+    后台预热负责刷新行情；保活探测请打 /api/health，不要打本接口。"""
     def go():
         secs = jload(STATIC / "sectors.json", {}).get("sectors", [])
-        syms = list(dict.fromkeys(["QQQ"] + [x["s"] for sec in secs for x in sec["list"]]))
-        def one(t):
-            try:
-                return t, quote(t)
-            except Exception:
-                return t, None
-        qs = dict(POOL.map(one, syms))
-        day = (qs.get("QQQ") or {}).get("date")
+        qqq = peek_quote("QQQ")
+        day = (qqq or {}).get("date")
         out = {}
         for sec in secs:
-            ps = [q["pct"] for q in (qs.get(x["s"]) for x in sec["list"]) if q and q.get("date") == day and q.get("pct") is not None]
+            ps = [q["pct"] for q in (peek_quote(x["s"]) for x in sec["list"])
+                  if q and q.get("date") == day and q.get("pct") is not None]
             if day and len(ps) * 2 >= len(sec["list"]):
                 out[sec["k"]] = {"avg": round(sum(ps) / len(ps), 3), "n": len(ps)}
         return {"date": day, "avgs": out} if day else None
@@ -528,6 +524,8 @@ class H(BaseHTTPRequestHandler):
         if not u.path.startswith("/api/"):
             return self.static(u.path, "v" in q)
         LAST_HIT[0] = time.time()
+        if u.path == "/api/health":
+            return self.send(200, {"ok": True, "ts": int(time.time())}, cache="no-store")
         if not allow(self.ip()):
             return self.send(429, {"error": "请求太频繁，请稍后再试"}, headers=[("Retry-After", "60")])
         if u.path == "/api/quotes":

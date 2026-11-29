@@ -140,5 +140,36 @@ st, hdrs, body = http_get("/")
 assert st == 200 and b'href="/favicon.svg?v=' in body and b'href="/apple-touch-icon.png?v=' in body
 print("board http ok")
 
+# /api/health：廉价保活，不触发行情
+st, hdrs, body = http_get("/api/health")
+assert st == 200 and hdrs.get("X-Robots-Tag") == "noindex, nofollow"
+hj = _json.loads(body)
+assert hj.get("ok") is True and isinstance(hj.get("ts"), int)
+print("health ok")
+
+# secavg 只用 peek_quote，不走 quote()/yfinance
+_calls = []
+_orig_quote, _orig_peek = server.quote, server.peek_quote
+server._MEM.pop(("secavg",), None)
+
+def _q(t):
+    _calls.append(("quote", t))
+    return {"sym": t, "pct": 1, "date": "2026-11-27"}
+
+def _pk(t):
+    _calls.append(("peek", t))
+    if t == "NOSUCH":
+        return None
+    return {"sym": t, "pct": 1.0, "date": "2026-11-27"}
+
+server.quote, server.peek_quote = _q, _pk
+d = server.secavg()
+server.quote, server.peek_quote = _orig_quote, _orig_peek
+server._MEM.pop(("secavg",), None)
+assert d and d.get("date") == "2026-11-27" and d.get("avgs")
+assert not any(k == "quote" for k, _ in _calls), _calls[:5]
+assert any(k == "peek" for k, _ in _calls)
+print("secavg peek only ok")
+
 httpd.shutdown()
 print("noindex ok")
