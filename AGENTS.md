@@ -6,7 +6,7 @@
 - `server.py`：标准库 ThreadingHTTPServer；行情拉取/缓存、每 IP 限流、静态文件。无登录、不存用户数据。
 - `calc.py`：纯指标函数（clean / add_cols / rsi_series / macd / pos52），`test_calc.py` 自检；`test_server.py` 后端自检（不联网）。自检要用 `.venv/bin/python`（系统 python3 没装 pandas）。
 - `static/index.html`（样式）+ `static/app.js`（hash 路由：`#/` 自选、`#/sectors/键` 板块排行、`#/s/代码/标签` 详情；专业页签 daily/ind/cmp）+ `static/sectors.json`（板块名单，tools/refresh_sectors.py 生成）+ `static/lwc.js`（Lightweight Charts，勿手改）。
-- `data/`（gitignore）：只有 `cache/`。浏览器 localStorage：`me`（自选/分组/颜色）、`ui`（界面偏好）、`qc`（上次报价）、`hc`（最近 6 只的近 260 个交易日历史）。
+- `data/`（gitignore）：只有 `cache/`。浏览器 localStorage：`me`（自选/分组/颜色）、`ui`（界面偏好，含 `secr` 最近看过的板块）、`pfr`（上次整轮预取时间）；接口数据都在 IndexedDB 缓存层（见下“缓存与预取”）。`static/sw.js`：外壳 Service Worker。
 - 运行：`.venv/bin/python server.py` → http://localhost:8501；`HOST=0.0.0.0` 临时开放局域网；公网经 Cloudflare 隧道 https://stock.smartpanda.sg。
 
 ## 数据坑
@@ -22,14 +22,15 @@
 - Lightweight Charts：pane 的右侧刻度别设 `visible:false`（报 Value is null），用叠加刻度 `priceScaleId`。
 - 外壳（顶栏 + 手机底栏 + 首屏骨架）写死在 `index.html`，JS 只换 `<main>`（`shell()`）。底栏 <768px 显示、≥768px 换成顶栏导航；新增固定在底部的东西要避开 `--tab` + `safe-area-inset-bottom`。
 - 加载一律用骨架（`sk()` / `skCards` 等），不写“加载中…”纯文字；失败用 `errBox()`（带“重试”）。`api()` 25 秒超时 + 自动重试一次。
-- 数据走 stale-while-revalidate：先用 localStorage 缓存画，再后台刷新；顶栏角落 `upd()` 显示“已更新 hh:mm / 显示上次数据 / 更新失败”。
+- 数据走 stale-while-revalidate：一律经 `swr()` / `quotesSWR()`，先用缓存同步画，再后台刷新；顶栏角落 `upd()` 显示“更新中… / 服务器刚醒来… / x 分钟前更新 / 显示的是 x 前的数据，更新失败”。重画用 `setHtml()`（内容没变不动 DOM）。
 - 缺数据就不渲染：首页卡片、板块行、指标卡里不出现 “—”/NaN/空卡片；判断数值用 `ok()`。云上 `/api/info` 可能 `partial:true`，只显示行情算出来的指标并加一句小字。
 - 样式：间距 4/8/12/16/24；字号 20–22 / 16 / 15 / 13 / 12；说明文字不低于 `--mute`(#98a0b2)。标签色语义固定（`.tg.good/ok/warn/low/bad`），与涨跌色无关。白话为主、术语放括号里。
 - 简易走势图一页只建一次，切范围只 `setData`（不闪白）；切页时 `route()` 统一 `chart.remove()`。
 - 简易图交互（`sChart`/`bindTouch`/`hover`）：触摸事件在 `#schart` 捕获阶段截下、不交给图表库（`touch-action:pan-y`，竖划翻页，横划>8px 或按住 150ms 出十字线，双指缩放平移，双击复原）；鼠标走库自带十字线，滚轮只在 Ctrl/⌘ 时缩放。crosshair 回调只记下标，rAF 合并、只改文本节点；时间→下标用 `pack()` 建的 Map。顶部大价格悬停时临时改，松手用 `heroHtml` 恢复。
 - 简易图请求用 `me.stok` 计数防竞态（只认最后一次）；加载时旧图半透明 + `.cwrap.loading` 细条，不清空。
 - 对比大盘：`me.cmpOn/me.mkt`（不持久化，默认关），归一化成相对起点 %；大盘线固定灰蓝 `MKC`，本股按涨跌色。失败自动关掉并 toast。
-- 详情页数据走 `/api/detail`（`getDetail()`，`DP` 防重复请求），结果经 `absorb()` 拆进 Q/H/INFO（只覆盖比自己旧的），存 localStorage `d:代码` + LRU 列表 `dk`（8 只、6 小时；90 秒内不再请求）。失败且有 HTTP 状态时退回分步请求。改详情加载逻辑要同时顾到这两条路径。
-- 预取只挂在 `[data-go^="#/s/"]` 上（`pfStart`/`prefetch`）；`loadSeries` 也做了 in-flight 去重，1天在空闲时低优先预取。
+- 详情页数据走 `/api/detail`（`getDetail()`，`DP` 防重复请求），结果经 `absorb()` 拆进 Q/H/INFO（只覆盖比自己旧的），缓存键 `det:代码`（90 秒内不再请求，3 天内的拿来先画）。失败且有 HTTP 状态时退回分步请求。改详情加载逻辑要同时顾到这两条路径。
+- 悬停预取只挂在 `[data-go^="#/s/"]` 上（`pfStart`/`prefetch`）；后台预取全走 `pq()` 队列（同时 1 个、≥1.5 秒、板块间 4.5 秒、429 退避 60 秒），别绕过它直接批量请求，免得把 Yahoo 打爆。
+- 缓存与预取：缓存键、fresh/maxAge 表、预取顺序、SW 范围与升级方式写在 README“缓存与预取策略”，改这些时同步更新那里。后台刷新到达时若用户正按着十字线（`me.hv`），用 `later()` 等松手再画。
 - 后端 `load()` 每只股票一把锁；静态文件 gzip/ETag 缓存在 `_STATIC`，`lwc.js` max-age 一周（升级 lwc 时用户最多晚一周拿到新版，必要时改文件名）。
 - 1天：服务端拉 5 天 5 分钟线取最后一个交易日，返回 `day`、`prev`（日线昨收）；时间戳是美东墙钟当 UTC 秒，前端直接按 UTC 格式化，不做换算。

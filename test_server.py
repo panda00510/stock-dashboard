@@ -39,4 +39,10 @@ assert server.detail("NVDA") is None
 f = server.STATIC / "app.js"
 a = server.static_file(f)
 assert server.static_file(f) is a and a[2] and gzip.decompress(a[2]) == a[1] and a[3].startswith('W/"')
+# 静态文件头：sw.js 必须能随时更新、允许根作用域；index.html no-cache（304 走 ETag）
+ct, cc, extra = server.file_meta(server.STATIC / "sw.js")
+assert ct.startswith("application/javascript") and cc == "no-cache" and ("Service-Worker-Allowed", "/") in extra
+assert server.file_meta(server.STATIC / "index.html")[:2] == ("text/html", "no-cache")
+assert server.file_meta(server.STATIC / "lwc.js")[1].startswith("public, max-age=")
+assert server.file_meta(server.STATIC / "app.js")[2] == []
 print("server ok")

@@ -25,8 +25,6 @@ function cleanMe(m) { // 白名单校验：localStorage 可能被手改或来自
   return { watchlist: wl, color: m?.color === 'cn' ? 'cn' : 'us' };
 }
 let ME = localStorage.me ? cleanMe(LS.get('me', {})) : cleanMe({ watchlist: DEFAULT_WATCH.map(sym => ({ sym, group: '观察' })) });
-// 上次拿到的报价（stale-while-revalidate：先用它画，再后台刷新）
-let Q = Object.fromEntries(Object.entries(LS.get('qc', {})).filter(([k, q]) => SYM.test(k) && typeof q?.price === 'number'));
 let H = {}, CUR = null, charts = [], NAV = 0, LAST = null, PREV = null;
 const $ = s => document.querySelector(s);
 
@@ -41,7 +39,6 @@ const sp = x => x == null || isNaN(x) ? '—' : sg(x) + '%';
 const cls = x => x == null || isNaN(x) || x === 0 ? '' : x > 0 ? 'up' : 'dn';
 const vol = x => x == null ? '—' : x >= 1e8 ? nf(x / 1e8) + '亿' : x >= 1e4 ? nf(x / 1e4) + '万' : nf(x, 0);
 const sgt = ts => new Date(ts * 1000).toLocaleString('zh-CN', { timeZone: 'Asia/Singapore', hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-const hm = ts => new Date(ts * 1000).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Singapore', hour12: false, hour: '2-digit', minute: '2-digit' });
 const clamp = x => Math.min(100, Math.max(0, Number(x) || 0));
 const colors = () => ME?.color === 'cn' ? ['#f6465d', '#2ebd85'] : ['#2ebd85', '#f6465d']; // [涨, 跌]
 const heat = x => x > 70 ? 'hot' : x < 30 ? 'cold' : '';
@@ -69,81 +66,191 @@ const skCards = n => `<div class="cards">${Array(n).fill(`<div class="box card">
 const errBox = e => `<div class="err" role="alert">${ICON.cloud}<p>${esc(e?.message || e)}</p><button class="primary" data-act="retry">重试</button></div>`;
 
 // ---------- 数据 ----------
-// 冷启动的免费实例可能要几十秒：每个请求 25 秒超时，网络错误/超时/5xx 自动重试一次
+// 冷启动的免费实例可能要几十秒：每个请求 25 秒超时，网络错误/超时/5xx 自动重试一次。
+// priority 'low' = 后台预取：不重试、不算用户请求（预取队列等用户请求都结束才发）
+let USER = 0;
 async function api(path, tries = 2, priority) {
-  for (let k = 1; ; k++) {
-    let r;
-    try { r = await fetch(path, { signal: AbortSignal.timeout?.(25e3), priority }); }
-    catch (e) {
-      if (k < tries) continue;
-      throw new Error(e?.name === 'TimeoutError' ? '服务器可能刚醒来，等了很久还没取到数据，请稍后再试。' : '网络连接失败，请检查网络后重试。');
+  const user = priority !== 'low';
+  if (user) USER++;
+  try {
+    for (let k = 1; ; k++) {
+      let r;
+      try { r = await fetch(path, { signal: AbortSignal.timeout?.(25e3), priority }); }
+      catch (e) {
+        if (k < tries) continue;
+        throw new Error(e?.name === 'TimeoutError' ? '服务器可能刚醒来，等了很久还没取到数据，请稍后再试。' : '网络连接失败，请检查网络后重试。');
+      }
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) return j;
+      if (r.status === 429) { PQ.q.length = 0; PQ.next = Date.now() + 60e3; } // 被限流：本轮预取作废，60 秒内不再预取
+      if (r.status >= 500 && k < tries) continue;
+      throw Object.assign(new Error(j.error || (r.status >= 500 ? '服务器暂时出错，请稍后重试。' : `请求失败（${r.status}）`)), { status: r.status });
     }
-    const j = await r.json().catch(() => ({}));
-    if (r.ok) return j;
-    if (r.status >= 500 && k < tries) continue;
-    throw Object.assign(new Error(j.error || (r.status >= 500 ? '服务器暂时出错，请稍后重试。' : `请求失败（${r.status}）`)), { status: r.status });
+  } finally { if (user) USER--; }
+}
+
+// ---------- 持久缓存：IndexedDB → localStorage → 内存 ----------
+// 每条：键 → { s: JSON 字符串, t: 拿到数据的时间, a: 最近使用, v: 解析后的值（用到才解析）}
+// 启动时整库读进内存 MEM（只读字符串不解析），渲染时同步读 MEM；写入先改 MEM，再异步落盘。总字符数超上限按 a 淘汰到 80%。
+// ponytail: a 只在写入时落盘，重启后按“最近写入”近似 LRU；要精确 LRU 再在读时批量回写
+const MAXAGE = 3 * 864e5, QFRESH = 300e3, DFRESH = 90e3;
+const MEM = new Map(), INF = {};
+let KV = null, CAP = 8e6;
+function cget(k, maxAge = MAXAGE) {
+  const e = MEM.get(k);
+  if (!e || Date.now() - e.t > maxAge) return null;
+  if (e.v === undefined) try { e.v = JSON.parse(e.s); } catch { MEM.delete(k); KV?.del(k); return null; }
+  e.a = Date.now();
+  return e;
+}
+function cput(k, v, t = Date.now()) {
+  let s; try { s = JSON.stringify(v); } catch { return; }
+  if (!s || s.length > 1e6) return;
+  const e = { s, v, t, a: Date.now() };
+  MEM.set(k, e);
+  let n = 0; for (const x of MEM.values()) n += x.s.length;
+  if (n > CAP) {
+    const old = [...MEM].filter(([x]) => x !== k).sort((a, b) => a[1].a - b[1].a);
+    while (n > CAP * 0.8 && old.length) { const [x, y] = old.shift(); n -= y.s.length; MEM.delete(x); KV?.del(x); }
   }
+  KV?.put(k, e);
 }
-const fresh = x => x && Date.now() - x._t < 300e3; // 前端也缓存 5 分钟
-async function loadQuotes(syms, force) {
-  const need = syms.filter(s => force || !fresh(Q[s]));
-  if (!need.length) return;
+function attach(kv, cap, rows) {
+  const had = [...MEM.keys()]; // 启动等太久时先写进内存的，补落盘
+  for (const r of rows) if (r?.k && typeof r.s === 'string' && !MEM.has(r.k)) MEM.set(r.k, { s: r.s, t: +r.t || 0, a: +r.a || 0 });
+  KV = kv; CAP = cap;
+  had.forEach(k => kv.put(k, MEM.get(k)));
+}
+const LSKV = {
+  put(k, e) {
+    for (let n = 0; n < 50; n++) {
+      try { localStorage.setItem('c:' + k, `${e.t},${e.a},${e.s}`); return; }
+      catch { // 配额满：淘汰最久没用的一条再试
+        let o = null; for (const [x, y] of MEM) if (x !== k && (!o || y.a < o[1].a)) o = [x, y];
+        if (!o) return;
+        MEM.delete(o[0]); LSKV.del(o[0]);
+      }
+    }
+  },
+  del(k) { try { localStorage.removeItem('c:' + k); } catch {} },
+};
+function lsBoot() {
+  try {
+    localStorage.setItem('c:', ''); localStorage.removeItem('c:');
+    const rows = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i); if (!k?.startsWith('c:')) continue;
+      const x = localStorage.getItem(k), a = x.indexOf(','), b = x.indexOf(',', a + 1);
+      if (a > 0 && b > a) rows.push({ k: k.slice(2), t: x.slice(0, a), a: x.slice(a + 1, b), s: x.slice(b + 1) });
+    }
+    attach(LSKV, 15e5, rows);
+  } catch {} // 存储被禁用：只用内存
+}
+function cacheBoot() {
+  return new Promise(done => {
+    const fail = e => { e?.preventDefault?.(); lsBoot(); done(); };
+    let r; try { r = indexedDB.open('panda', 1); } catch { return fail(); }
+    r.onupgradeneeded = () => r.result.createObjectStore('kv', { keyPath: 'k' });
+    r.onerror = fail;
+    r.onsuccess = () => {
+      const db = r.result, st = m => db.transaction('kv', m).objectStore('kv');
+      const quiet = f => { try { f().onerror = e => e.preventDefault(); } catch {} }; // 写失败（配额满等）静默放弃，内存里仍有
+      try {
+        const g = st('readonly').getAll();
+        g.onsuccess = () => {
+          attach({ put: (k, e) => quiet(() => st('readwrite').put({ k, s: e.s, t: e.t, a: e.a })), del: k => quiet(() => st('readwrite').delete(k)) }, 8e6, g.result);
+          done();
+        };
+        g.onerror = fail;
+      } catch { fail(); }
+    };
+  });
+}
+function migrate() { // 旧版 localStorage 缓存（qc 报价、hc 历史、d:代码 详情、dk 顺序）搬进新缓存后删掉
+  try {
+    const old = Object.keys(localStorage).filter(k => k === 'qc' || k === 'hc' || k === 'dk' || k.startsWith('d:'));
+    if (!old.length) return;
+    const qc = LS.get('qc', {}), ds = old.filter(k => k.startsWith('d:')).map(k => LS.get(k, null));
+    old.forEach(k => localStorage.removeItem(k));
+    for (const [k, q] of Object.entries(qc || {})) if (SYM.test(k) && ok(q?.price) && !MEM.has('q:' + k)) cput('q:' + k, q, q._t || 0);
+    for (const x of ds) if (SYM.test(x?.sym || '') && !MEM.has('det:' + x.sym)) cput('det:' + x.sym, x, x._t || 0);
+  } catch {}
+}
+
+// 通用 stale-while-revalidate：有缓存先同步回调 onData(缓存, {stale:true, ts})；缓存超过 fresh 毫秒才请求，
+// 成功写缓存再回调 onData(新数据, {stale:false})。同一键请求中共享（INF）；live() 为假（已离开页面）时丢弃回调。
+// track：由它驱动顶栏状态标签。失败时 reject（e.cached = 缓存），页面上已画的不动。
+function swr(key, fetcher, { fresh = 0, maxAge = MAXAGE, onData, live = () => true, track = false } = {}) {
+  const c = cget(key, maxAge);
+  if (c) onData?.(c.v, { stale: true, ts: c.t });
+  if (c && Date.now() - c.t < fresh) { if (track) upd('ok', c.t); return Promise.resolve(c.v); }
+  const p = INF[key] ??= fetcher().then(v => (cput(key, v), v)).finally(() => delete INF[key]);
+  if (track) watch(p, c?.t, live);
+  return p.then(v => { if (live()) onData?.(v, { stale: false, ts: Date.now() }); return v; }, e => { throw Object.assign(e, { cached: c }); });
+}
+function watch(p, ts, live) { // 更新中… → 3 秒还没回来提示冷启动 → 刚刚更新 / 更新失败
+  upd('busy', ts);
+  const w = setTimeout(() => live() && upd('wake', ts), 3000);
+  p.then(() => live() && upd('ok', Date.now()), () => live() && upd(ts ? 'fail' : '', ts)).finally(() => clearTimeout(w));
+}
+const setHtml = (el, h) => { if (el && el._h !== h) { el._h = h; el.innerHTML = h; } }; // 内容没变就不动 DOM（不闪、不丢展开状态）
+
+// 报价：内存 Q（代码 → 报价 + _t），由缓存里的 home / sec:板块 / q:代码 / det:代码 和每次请求合并，只收比自己新的
+let Q = {};
+const isFresh = x => x && Date.now() - x._t < QFRESH;
+function absorbQ(list, t) { for (const q of Array.isArray(list) ? list : []) if (SYM.test(q?.sym || '') && ok(q.price) && !(Q[q.sym]?._t > t)) Q[q.sym] = { ...q, _t: t }; }
+function loadQ() { for (const k of MEM.keys()) if (k === 'home' || k.startsWith('sec:') || k.startsWith('q:')) { const c = cget(k); if (c) absorbQ(k.startsWith('q:') ? [c.v] : c.v, c.t); } }
+async function fetchQ(syms, low) {
   const parts = [];
-  for (let i = 0; i < need.length; i += 60) parts.push(api('/api/quotes?s=' + enc(need.slice(i, i + 60).join(',')))); // 服务端一次最多 60 只
-  for (const list of await Promise.all(parts)) for (const q of list) Q[q.sym] = { ...q, _t: Date.now() };
-  LS.set('qc', Q);
+  for (let i = 0; i < syms.length; i += 60) parts.push(api('/api/quotes?s=' + enc(syms.slice(i, i + 60).join(',')), low ? 1 : 2, low ? 'low' : undefined)); // 服务端一次最多 60 只
+  const list = (await Promise.all(parts)).flat();
+  absorbQ(list, Date.now());
+  return list;
 }
-// 详情页历史：只把最近 260 个交易日存进 localStorage（够一句话看懂、1 年内的图和专业图表），最多 6 只
+async function loadQuotes(syms) { for (const q of await fetchQ(syms)) cput('q:' + q.sym, q); }
+// 一页的报价（首页 key=home、板块 key=sec:板块）：Q 里都在 5 分钟内就不请求；否则整页一次请求，回来再 draw()（没变化 setHtml 会跳过）
+function quotesSWR(key, syms, nav, draw) {
+  const live = () => nav === NAV;
+  if (syms.every(s => isFresh(Q[s]))) { upd('ok', Math.min(...syms.map(s => Q[s]._t))); return draw(); }
+  swr(key, () => fetchQ(syms), { live, track: true, onData: (v, m) => m.stale && absorbQ(v, m.ts) })
+    .then(() => live() && draw(), e => live() && draw(e));
+}
+// 详情页历史：只留最近 260 个交易日（够一句话看懂、1 年内的图和专业图表）
 const HK = ['d', 'o', 'h', 'l', 'c', 'v', 'chg', 'pct', 'amp', 'amt', 'ma5', 'ma20', 'ma50', 'rsi', 'dif', 'dea', 'macd'];
 const trimH = d => { const t = { ...d }, n = Math.max(0, d.d.length - 260); for (const k of HK) t[k] = d[k]?.slice(n) ?? []; return t; };
-function saveHC(d) {
-  const t = trimH(d), hc = LS.get('hc', {}); delete hc[d.sym]; hc[d.sym] = t;
-  const ks = Object.keys(hc); ks.slice(0, Math.max(0, ks.length - 6)).forEach(k => delete hc[k]);
-  if (!LS.set('hc', hc)) LS.set('hc', { [d.sym]: t });
+const validH = d => Array.isArray(d?.c) && d.c.length && HK.every(k => Array.isArray(d[k])) ? d : null;
+function cachedHist(s) { // 同时把缓存里的详情拆进 Q/H/INFO
+  detCache(s);
+  const c = cget('hist:' + s); if (c && !(H[s]?._t > c.t)) H[s] = { ...c.v, _t: c.t };
+  return validH(H[s]);
 }
-const cachedHist = s => { const d = H[s] || LS.get('hc', {})[s]; return Array.isArray(d?.c) && d.c.length && HK.every(k => Array.isArray(d[k])) ? d : null; };
 async function loadHist(s, force) {
-  if (force || !fresh(H[s])) { H[s] = { ...await api('/api/history?s=' + enc(s)), _t: Date.now() }; saveHC(H[s]); }
+  const h = cachedHist(s);
+  if (h && !force && isFresh(h)) return h;
+  try { await swr('hist:' + s, () => api('/api/history?s=' + enc(s)).then(j => { const v = trimH(j); H[s] = { ...v, _t: Date.now() }; return v; })); }
+  catch (e) { if (!h || force) throw e; }
   return H[s];
 }
-// /api/detail：一次拿齐 quote/info/hist/大盘，拆进 Q/H/INFO。同一只请求中只发一次（DP 去重）。
-// 结果存 localStorage 键 d:代码（hist 只留 260 天），最多 8 只，LRU 顺序记在 dk；6 小时内可用于先画
-const DET = {}, DP = {}, DTTL = 6 * 3600e3, DFRESH = 90e3;
+// /api/detail：一次拿齐 quote/info/hist/大盘，拆进 Q/H/INFO；缓存键 det:代码（hist 只留 260 天），90 秒内不再请求
 function absorb(e) { // 只覆盖比自己旧的
   const t = e._t, put = (o, k, v) => { if (v && !(o[k]?._t > t)) o[k] = { ...v, _t: t }; };
   put(Q, e.sym, e.quote); (e.mkt || []).forEach(q => q?.sym && put(Q, q.sym, q));
   put(H, e.sym, e.hist);
   if (e.info) put(INFO, e.sym, e.info); else INFO[e.sym] ??= { sym: e.sym, partial: true, _t: t };
 }
-function detCache(sym) {
-  if (!DET[sym]) { const x = LS.get('d:' + sym, null); if (x?.sym === sym && Date.now() - x._t < DTTL) absorb(DET[sym] = x); }
-  const e = DET[sym]; return e && Date.now() - e._t < DTTL ? e : null;
+function detCache(sym) { const c = cget('det:' + sym); if (c) absorb({ ...c.v, sym, _t: c.t }); return c; }
+function getDetail(sym, o = {}) {
+  return swr('det:' + sym, () => api('/api/detail?s=' + enc(sym), o.low ? 1 : 2, o.low ? 'low' : undefined).then(j => {
+    const v = { ...j, sym, hist: j.hist && trimH(j.hist) };
+    absorb({ ...v, _t: Date.now() });
+    return v;
+  }), { fresh: DFRESH, ...o });
 }
-function saveDet(e) {
-  try {
-    const s = JSON.stringify({ ...e, hist: e.hist && trimH(e.hist) });
-    if (s.length > 400e3) return;
-    const old = LS.get('dk', []), ks = (Array.isArray(old) ? old : []).filter(k => k !== e.sym); ks.push(e.sym);
-    for (;;) {
-      while (ks.length > 8) localStorage.removeItem('d:' + ks.shift());
-      try { localStorage['d:' + e.sym] = s; break; }
-      catch { if (ks.length < 2) { ks.pop(); break; } localStorage.removeItem('d:' + ks.shift()); } // 配额满：淘汰最旧的再试
-    }
-    localStorage.dk = JSON.stringify(ks);
-  } catch {} // 存储被禁用：静默忽略
-}
-function getDetail(sym) {
-  return DP[sym] ??= api('/api/detail?s=' + enc(sym)).then(j => {
-    const e = DET[sym] = { ...j, sym, _t: Date.now() };
-    absorb(e); LS.set('qc', Q); saveDet(e);
-    return e;
-  }).finally(() => delete DP[sym]);
-}
-// 预取：手指按住不动 80ms / 鼠标停留 80ms 就先拉 /api/detail；同一只 30 秒内不重复，最多同时 2 只
+// 悬停预取：手指按住不动 80ms / 鼠标停留 80ms 就先拉 /api/detail；同一只 30 秒内不重复，最多同时 2 只
 const PF = {}; let pfN = 0, pfT = 0, pfAt = null;
 function prefetch(sym) {
-  if (!SYM.test(sym) || DP[sym] || pfN >= 2 || Date.now() - (PF[sym] || 0) < 30e3) return;
-  const c = detCache(sym); if (c && Date.now() - c._t < DFRESH) return;
+  if (!SYM.test(sym) || INF['det:' + sym] || pfN >= 2 || Date.now() - (PF[sym] || 0) < 30e3) return;
+  const c = cget('det:' + sym); if (c && Date.now() - c.t < DFRESH) return;
   PF[sym] = Date.now(); pfN++;
   getDetail(sym).catch(() => {}).finally(() => pfN--);
 }
@@ -161,30 +268,64 @@ document.addEventListener('pointerover', e => { if (e.pointerType === 'mouse') p
 document.addEventListener('pointerout', e => { if (e.pointerType === 'mouse' && pfAt && goSym(e.relatedTarget?.closest?.(GOS)) !== pfAt.s) pfStop(); });
 const idle = f => window.requestIdleCallback ? requestIdleCallback(f, { timeout: 2000 }) : setTimeout(f, 300);
 
+// ---------- 后台预取：全局队列，同时最多 1 个、间隔 ≥1.5 秒（板块 4.5 秒）；有用户请求在途就让路；页面隐藏 / 省流量时暂停 ----------
+const PQ = { q: [], run: false, next: 0, tm: 0 };
+function pq(t, front) {
+  if (PQ.q.some(x => x.key === t.key)) { if (!front) return; PQ.q = PQ.q.filter(x => x.key !== t.key); }
+  front ? PQ.q.unshift(t) : PQ.q.push(t);
+  pump();
+}
+function pump() {
+  clearTimeout(PQ.tm);
+  if (PQ.run || !PQ.q.length || document.hidden || navigator.connection?.saveData) return;
+  const wait = Math.max(PQ.next - Date.now(), USER ? 1000 : 0);
+  if (wait > 0) { PQ.tm = setTimeout(pump, wait); return; }
+  PQ.run = true;
+  idle(async () => {
+    const t = PQ.q.shift(); let net = false;
+    try { if (t && !t.skip?.()) { net = true; await t.run(); } } catch {}
+    PQ.run = false;
+    if (net) PQ.next = Math.max(PQ.next, Date.now() + (t.gap ?? 1500));
+    pump();
+  });
+}
+document.addEventListener('visibilitychange', pump);
+const younger = (k, ms) => { const c = cget(k); return !!c && Date.now() - c.t < ms; };
+const detTask = sym => ({ key: 'det:' + sym, skip: () => younger('det:' + sym, 30 * 60e3), run: () => getDetail(sym, { low: true }) });
+const secTask = (sec, age = 30 * 60e3) => ({ key: 'sec:' + sec.k, gap: 4500, skip: () => younger('sec:' + sec.k, age),
+  run: () => swr('sec:' + sec.k, () => fetchQ(sec.list.map(x => x.s), true)) }); // 每个板块 20 只，后端首次要拉 yfinance：板块之间多等 3 秒
+const serTask = (sym, r) => ({ key: serKey(sym, r), skip: () => younger(serKey(sym, r), r === '1d' ? 60e3 : 3600e3), run: () => loadSeries(sym, r, 'low') });
+// 一轮：自选前 12 只的详情 → 11 个板块（最近看过的在前）；同一设备 30 分钟内只做一轮（被 429 打断的不算）
+async function prefetchRound() {
+  if (navigator.connection?.saveData || Date.now() - LS.get('pfr', 0) < 30 * 60e3) return;
+  ME.watchlist.slice(0, 12).forEach(w => pq(detTask(w.sym)));
+  if (!SECT) SECT = await swr('sectors', () => api('/sectors.json'), { fresh: Infinity, maxAge: Infinity }).catch(() => null);
+  const rec = ui.secr || [], at = s => rec.indexOf(s.k) + 1 || 99;
+  [...(SECT?.sectors || [])].sort((a, b) => at(a) - at(b)).forEach(s => pq(secTask(s)));
+  pq({ key: 'done', gap: 0, run: async () => LS.set('pfr', Date.now()) });
+}
+
 function saveMe() {
   ME = cleanMe(ME);
   if (!LS.set('me', ME)) toast('保存失败：浏览器存储已满或被禁用');
 }
 
-// 顶栏角落的更新状态
-function upd(kind, ts) {
+// 顶栏角落的更新状态：更新中… / 服务器刚醒来… / 刚刚更新、3 分钟前更新（旧于 30 分钟变琥珀色）/ 显示的是 x 前的数据，更新失败
+let UPD = null;
+const ago = ts => { const m = (Date.now() - ts) / 60e3; return m < 1 ? '' : m < 60 ? `${m | 0} 分钟前` : m < 1440 ? `${m / 60 | 0} 小时前` : `${m / 1440 | 0} 天前`; };
+function upd(kind, ts) { UPD = kind ? { kind, ts } : null; drawUpd(); }
+function drawUpd() {
   const el = $('#upd'); if (!el) return;
-  el.hidden = !kind;
-  el.className = 'upd ' + (kind || '');
-  el.textContent = kind === 'ok' ? (ts ? `已更新 ${hm(ts)}` : '') : kind === 'stale' ? '显示上次数据，更新中…' : kind === 'fail' ? '更新失败，点此重试' : '';
+  const { kind, ts } = UPD || {}, a = ts ? ago(ts) : '';
+  const txt = kind === 'busy' ? '更新中…' : kind === 'wake' ? (ts ? '服务器刚醒来，先显示上次的数据…' : '服务器刚醒来，正在取数据…')
+    : kind === 'ok' && ts ? (a ? `${a}更新` : '刚刚更新') : kind === 'fail' ? `显示的是 ${a || '1 分钟内'}的数据，更新失败` : '';
+  el.hidden = !txt;
+  if (el.textContent !== txt) { el.textContent = txt; el.title = txt; }
+  el.className = 'upd ' + (kind || '') + (ts && Date.now() - ts > 30 * 60e3 ? ' old' : '');
   el.disabled = kind !== 'fail';
   if (kind === 'fail') el.dataset.act = 'retry'; else delete el.dataset.act;
-  if (kind === 'ok' && !ts) el.hidden = true;
 }
-const newest = syms => Math.max(0, ...syms.map(s => Q[s]?.ts || 0)) || null;
-// 报价 SWR：有缓存先显示 + 角落提示，缺的/过期的再拉；返回 Error 或 undefined
-async function refresh(syms, nav) {
-  const need = syms.filter(s => !fresh(Q[s])), have = syms.some(s => Q[s]);
-  if (!need.length) return upd('ok', newest(syms));
-  upd(have ? 'stale' : '');
-  try { await loadQuotes(need, true); } catch (e) { if (nav === NAV) upd(have ? 'fail' : ''); return e; }
-  if (nav === NAV) upd('ok', newest(syms));
-}
+setInterval(drawUpd, 30e3);
 
 // ---------- 路由 ----------
 async function route() {
@@ -205,8 +346,8 @@ window.addEventListener('hashchange', route);
 function tick() { // 每 5 分钟、或切回本页时刷新首页/板块报价
   if (document.hidden) return;
   const nav = NAV;
-  if (CUR?.sector) { const sec = SECT?.sectors.find(x => x.k === CUR.sector); sec && refresh(sec.list.map(x => x.s), nav).then(e => nav === NAV && !e && drawSectors()); }
-  else if (!location.hash.startsWith('#/s/') && $('#list')) refresh(allSyms(), nav).then(e => nav === NAV && !e && drawHome());
+  if (CUR?.sector) { const sec = SECT?.sectors.find(x => x.k === CUR.sector); sec && secData(sec, nav); }
+  else if (!location.hash.startsWith('#/s/') && $('#list')) quotesSWR('home', allSyms(), nav, drawHome);
 }
 setInterval(tick, 300e3);
 document.addEventListener('visibilitychange', tick);
@@ -223,7 +364,7 @@ function shell(active, inner) {
 // ---------- 首页 ----------
 const allSyms = () => [...MARKET, ...ME.watchlist.map(w => w.sym)];
 
-async function home() {
+function home() {
   const counts = g => g === '全部' ? ME.watchlist.length : ME.watchlist.filter(w => w.group === g).length;
   shell('home', `
     <form class="search" data-form="add"><input name="q" placeholder="输入代码加入自选，如 TSLA" autocomplete="off" autocapitalize="characters" enterkeyhint="go" aria-label="股票代码">
@@ -233,39 +374,38 @@ async function home() {
       return `<button class="chip ${ui.group === g ? 'on' : ''} ${n ? '' : 'zero'}" data-act="group" data-v="${g}" aria-pressed="${ui.group === g}">${g}${n ? `<span>${n}</span>` : ''}</button>`; }).join('')}</div>
       <div class="seg2" role="group" aria-label="显示方式"><button data-act="view" data-v="card" class="${ui.view === 'card' ? 'on' : ''}" aria-pressed="${ui.view === 'card'}">卡片</button><button data-act="view" data-v="table" class="${ui.view === 'table' ? 'on' : ''}" aria-pressed="${ui.view === 'table'}">表格</button></div></div>
     <div id="list"></div>`);
-  const nav = NAV;
-  drawHome('loading');
-  const e = await refresh(allSyms(), nav);
-  if (nav === NAV) drawHome(e);
+  drawHome('loading'); // Q 里有缓存就直接画卡片，缺的才骨架
+  quotesSWR('home', allSyms(), NAV, drawHome);
 }
 
 // st: 'loading' = 正在拉；Error = 拉失败；undefined = 已拉完
 function drawHome(st) {
   if (!$('#list')) return;
-  $('#strip').innerHTML = MARKET.map(s => {
+  setHtml($('#strip'), MARKET.map(s => {
     const q = Q[s];
     if (!q) return st === 'loading' ? sk('100%', 72, 16) : `<div class="box mk"><div class="s">${s === '^VIX' ? 'VIX 恐慌' : s}</div><div class="na">暂无</div></div>`;
     return `<div class="box mk" data-go="#/s/${enc(s)}" role="link" tabindex="0"><div class="s">${s === '^VIX' ? 'VIX 恐慌指数' : s}</div>
       <div class="p mono">${f2(q.price)}</div>${ok(q.pct) ? `<div class="c mono ${cls(q.pct)}">${sp(q.pct)}</div>` : ''}</div>`;
-  }).join('');
+  }).join(''));
+  const L = h => setHtml($('#list'), h);
   if (!ME.watchlist.length) {
-    $('#list').innerHTML = `<div class="empty-st">${ICON.star(false, 44)}<p class="t">自选还是空的</p><p>在上面输入股票代码，或者先加几只示例股票，就能在这里一眼看到它们今天的涨跌。</p>
-      <div class="acts"><button class="primary" data-act="sample">添加示例股票</button><a class="ghost" href="#/sectors">去板块看看</a></div></div>`;
+    L(`<div class="empty-st">${ICON.star(false, 44)}<p class="t">自选还是空的</p><p>在上面输入股票代码，或者先加几只示例股票，就能在这里一眼看到它们今天的涨跌。</p>
+      <div class="acts"><button class="primary" data-act="sample">添加示例股票</button><a class="ghost" href="#/sectors">去板块看看</a></div></div>`);
     return;
   }
   const list = ME.watchlist.filter(w => ui.group === '全部' || w.group === ui.group);
-  if (!list.length) { $('#list').innerHTML = `<div class="empty-st"><p class="t">“${ui.group}”分组还没有股票</p><p>在卡片右上角的 ⋯ 里可以把股票移到这个分组。</p></div>`; return; }
-  if (st instanceof Error && !list.some(w => Q[w.sym])) { $('#list').innerHTML = errBox(st); return; }
-  if (st === 'loading' && !list.some(w => Q[w.sym])) { $('#list').innerHTML = skCards(Math.min(list.length, 4)); return; }
-  $('#list').innerHTML = ui.view === 'table' ? table(list) : `<div class="cards">${list.map(w => card(w, st === 'loading')).join('')}</div>`;
+  if (!list.length) return L(`<div class="empty-st"><p class="t">“${ui.group}”分组还没有股票</p><p>在卡片右上角的 ⋯ 里可以把股票移到这个分组。</p></div>`);
+  if (st instanceof Error && !list.some(w => Q[w.sym])) return L(errBox(st));
+  if (st === 'loading' && !list.some(w => Q[w.sym])) return L(skCards(Math.min(list.length, 4)));
+  L(ui.view === 'table' ? table(list) : `<div class="cards">${list.map(w => card(w, st === 'loading')).join('')}</div>`);
 }
 
-function spark(arr) {
+function spark(arr, id) { // id 固定（按代码）：同样的数据生成同样的 HTML，刷新时 setHtml 能跳过
   const a = (arr || []).filter(ok);
   if (a.length < 2) return '';
   const lo = Math.min(...a), hi = Math.max(...a), k = hi - lo || 1;
   const pts = a.map((y, i) => `${(i / (a.length - 1) * 100).toFixed(2)},${(28 - (y - lo) / k * 26).toFixed(2)}`).join(' ');
-  const c = a.at(-1) >= a[0] ? 'var(--up)' : 'var(--dn)', id = 'g' + Math.random().toString(36).slice(2, 8);
+  const c = a.at(-1) >= a[0] ? 'var(--up)' : 'var(--dn)';
   return `<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
     <defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".25"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs>
     <polygon points="0,30 ${pts} 100,30" fill="url(#${id})"/>
@@ -286,7 +426,7 @@ function card(w, loading) {
   return `<article class="box card" data-go="#/s/${enc(w.sym)}" role="link" tabindex="0" aria-label="${s} 详情">
     <div class="c-top"><div class="c-id"><div><b class="sym">${s}</b>${pill}</div>${q.name && q.name !== w.sym ? `<div class="nm">${esc(q.name)}</div>` : ''}</div>
       <div class="c-px"><div class="px mono">${f2(q.price)}</div>${ok(q.pct) ? `<div class="badge ${cls(q.pct)}">${sp(q.pct)}</div>` : ''}</div>${more}</div>
-    ${spark(q.spark)}${meta ? `<div class="c-meta">${meta}</div>` : ''}
+    ${spark(q.spark, 'g' + w.sym.replace(/[^A-Z0-9]/g, '_'))}${meta ? `<div class="c-meta">${meta}</div>` : ''}
   </article>`;
 }
 
@@ -315,19 +455,20 @@ const TABS = [['daily', '日线'], ['ind', '技术指标'], ['cmp', '对比']];
 const stat = ([k, v, s]) => `<div class="st"><div class="k">${k}</div><div class="v mono">${v}</div><div class="s">${s || '&nbsp;'}</div></div>`;
 const SRNG = ['1天', '1月', '3月', '1年', '5年'];
 const SDAYS = { '1月': 21, '3月': 63, '1年': 252 };
-const SER = {}, INFO = {};
+const INFO = {};
 const MKT = [['QQQ', '纳指(QQQ)'], ['VOO', '标普500(VOO)']];
 
-const SP = {};
-async function loadSeries(sym, r, priority) { // 同一份请求中只发一次（1天会在空闲时低优先预取）
-  const k = sym + '|' + r;
-  if (fresh(SER[k])) return SER[k];
-  return SP[k] ??= api(`/api/series?s=${enc(sym)}&r=${r}`, 2, priority).then(j => SER[k] = { ...j, _t: Date.now() }).finally(() => delete SP[k]);
+// 简易图序列：缓存键 ser:代码|1d / ser:代码|5y；1天 60 秒内、5年 1 小时内不再请求，最多用 5 天前的缓存先画
+const SR = { '1天': '1d', '5年': '5y' }, serKey = (s, r) => `ser:${s}|${r}`;
+function loadSeries(sym, r, priority, onData) {
+  return swr(serKey(sym, r), () => api(`/api/series?s=${enc(sym)}&r=${r}`, priority === 'low' ? 1 : 2, priority),
+    { fresh: r === '1d' ? 60e3 : 3600e3, maxAge: 5 * 864e5, onData });
 }
 async function loadInfo(sym) { // 失败或只拿到部分（云端被 Yahoo 拦）时，1 分钟后再试
+  const c = cget('info:' + sym); if (c && !(INFO[sym]?._t > c.t)) INFO[sym] = { ...c.v, _t: c.t };
   const I = INFO[sym];
   if (!I || (I.partial && Date.now() - I._t > 60e3)) {
-    try { INFO[sym] = { ...await api('/api/info?s=' + enc(sym)), _t: Date.now() }; }
+    try { INFO[sym] = { ...await swr('info:' + sym, () => api('/api/info?s=' + enc(sym))), _t: Date.now() }; }
     catch { INFO[sym] = { sym, partial: true, _t: Date.now() }; }
   }
   return INFO[sym];
@@ -406,36 +547,35 @@ async function detail(sym, tab) {
       <div id="tab"></div>
     </div>`);
   const me = CUR = { sym, tab, cmp: defaultCmp(sym), autoPro: tab !== 'daily' || !!location.hash.split('/')[3], cmpOn: false, mkt: mkts[0]?.[0] };
-  const c = detCache(sym), cached = cachedHist(sym); // detCache 会把 localStorage 里的详情拆进 H/INFO/Q
+  const live = () => CUR === me;
+  const cached = cachedHist(sym); // 同时把缓存里的详情拆进 Q/H/INFO：命中就同步画出整页
   if (cached) paint(me, cached);
   else if (Q[sym]) quickHero(me, Q[sym]); // 列表里已有报价：先出名称/大价格/涨跌，其余骨架
-  if (cached && c && Date.now() - c._t < DFRESH) return upd('ok', cached.ts); // 90 秒内的详情直接用，不再请求
-  if (cached) upd('stale');
-  let d, err;
-  try {
-    const e = await getDetail(sym);
-    d = e.hist && H[sym];
-    if (!d) err = new Error('找不到该代码的日线数据');
-  } catch (e) {
-    err = e;
-    if (CUR === me && e.status && e.status !== 429) { // /api/detail 不可用（旧后端等）：退回分步请求，三项并行
-      const side = Promise.allSettled([loadInfo(sym), loadQuotes(MKT.map(m => m[0]).filter(s => s !== sym))]);
-      try { d = await loadHist(sym, true); err = null; } catch (e2) { err = e2; }
-      side.then(() => CUR === me && me.d && (drawSummary(), drawMetrics()));
-    }
-  }
-  if (CUR !== me) return;
-  if (!d) {
-    if (!cached) { $('#hero').innerHTML = errBox(err); $('#rsum').innerHTML = ''; $('#sum').hidden = true; $('#metrics').innerHTML = ''; return; }
-    return upd('fail');
-  }
-  const same = cached && cached.d.at(-1) === d.d.at(-1) && cached.c.at(-1) === d.c.at(-1);
-  paint(me, d, !same, !!cached); // 数据没变就不重画图；变了也保留用户的缩放
-  upd('ok', d.ts);
+  const fail = err => {
+    if (!live() || me.d) return; // 已经画了缓存：只在顶栏提示，不清页面
+    setHtml($('#hero'), errBox(err)); $('#rsum').innerHTML = ''; $('#sum').hidden = true; $('#metrics').innerHTML = '';
+  };
+  getDetail(sym, { live, track: true, onData: (e, m) => {
+    if (m.stale) return; // 缓存上面已经画过
+    const d = e.hist && validH(H[sym]);
+    if (!d) return fail(new Error('找不到该代码的日线数据'));
+    const o = me.d, same = o && o.d.at(-1) === d.d.at(-1) && o.c.at(-1) === d.c.at(-1) && o.c.length === d.c.length;
+    later(me, () => live() && paint(me, d, !same, !!o)); // 数据没变就不重画图；变了也保留用户的缩放
+  } }).catch(async err => {
+    if (!live()) return;
+    if (!err.status || err.status === 429) return fail(err);
+    // /api/detail 不可用（旧后端等）：退回分步请求，三项并行
+    const side = Promise.allSettled([loadInfo(sym), loadQuotes(MKT.map(m => m[0]).filter(s => s !== sym))]);
+    try { const d = await loadHist(sym, true); if (live()) { upd('ok', Date.now()); later(me, () => live() && paint(me, d, true, !!me.d)); } }
+    catch (e2) { fail(e2); }
+    side.then(() => live() && me.d && (drawSummary(), drawMetrics()));
+  });
 }
+// 用户正在看十字线时，后台刷新回来的数据先存着，松手再画（不打断手势、不跳）
+const later = (me, f) => { if (me.hv) me.pend = f; else f(); };
 function quickHero(me, q) {
   $('#dname').textContent = q.name && q.name !== me.sym ? q.name : '';
-  $('#hero').innerHTML = `${heroTop(q.price, q.chg, q.pct)}<div class="skl" style="margin-top:8px">${sk('85%', 16)}${sk('60%', 12)}</div>`;
+  setHtml($('#hero'), `${heroTop(q.price, q.chg, q.pct)}<div class="skl" style="margin-top:8px">${sk('85%', 16)}${sk('60%', 12)}</div>`);
 }
 const starLabel = on => `${ICON.star(on)}${on ? '已自选' : '加自选'}`;
 
@@ -443,13 +583,13 @@ function paint(me, d, chart = true, keep = false) {
   if (CUR !== me) return;
   me.d = d; me.F = calcFacts(d);
   $('#dname').textContent = d.name && d.name !== me.sym ? d.name : '';
-  $('#hero').innerHTML = heroHtml(d, me.F);
+  setHtml($('#hero'), heroHtml(d, me.F));
   drawSummary(); drawMetrics();
   if (!chart) return;
-  drawSimple(keep).then(() => { // 首图画完后空闲时低优先预取 1天分时，点“1天”更快
+  drawSimple(keep).then(() => { // 首图画完后排进预取队列最前：低优先预取 1天分时，点“1天”更快
     if (me.pre1d || CUR !== me) return;
     me.pre1d = true;
-    idle(() => CUR === me && loadSeries(me.sym, '1d', 'low').catch(() => {}));
+    pq(serTask(me.sym, '1d'), true);
   });
   if (me.autoPro) { me.autoPro = false; if ($('#pro').hidden) ACT.pro(); } // 链接里指定了专业页签就直接展开
   else if (!$('#pro').hidden) drawAll();
@@ -489,7 +629,7 @@ function drawSummary() {
     lines.push(`<li><b>贵不贵</b>目前算不出市盈率（通常是公司还没盈利）。</li>`);
   }
   el.hidden = false;
-  el.innerHTML = `<h3>一句话看懂 ${esc(sym.replace('^', ''))}</h3><ul>${lines.slice(0, 5).join('')}</ul><div class="fine">根据公开行情自动整理，只是帮你读数据，不构成投资建议。</div>`;
+  setHtml(el, `<h3>一句话看懂 ${esc(sym.replace('^', ''))}</h3><ul>${lines.slice(0, 5).join('')}</ul><div class="fine">根据公开行情自动整理，只是帮你读数据，不构成投资建议。</div>`);
 }
 
 function metricCard({ k, v, tag, why, wide, extra }) {
@@ -532,9 +672,9 @@ function drawMetrics() {
       why: `${mk.map(m => `${m.nm} ${sp(m.m1)}`).join('，')}。跑赢大盘说明最近比整体市场更强。` });
   }
   const loaded = !!INFO[sym], fundOk = loaded && !I.partial;
-  el.innerHTML = ms.length ? `<h3 class="sec">关键指标</h3><div class="mgrid">${ms.map(metricCard).join('')}</div>
+  setHtml(el, ms.length ? `<h3 class="sec">关键指标</h3><div class="mgrid">${ms.map(metricCard).join('')}</div>
     <div class="note">点卡片看完整解释。标签只是对照常见范围的参考（偏低 / 正常 / 偏高，或 好 / 一般 / 差），不是买卖建议。
-    ${loaded && !fundOk && I.quoteType !== 'ETF' && I.quoteType !== 'INDEX' ? '部分财务数据暂时取不到，上面先显示根据价格算出来的指标。' : ''}</div>` : '';
+    ${loaded && !fundOk && I.quoteType !== 'ETF' && I.quoteType !== 'INDEX' ? '部分财务数据暂时取不到，上面先显示根据价格算出来的指标。' : ''}</div>` : '');
 }
 
 // ---------- 简易走势图（面积图）：一页只建一次图和线，切范围/对比只 setData，不闪白 ----------
@@ -564,27 +704,27 @@ function near(S, t) { // 查不到（空白占位、对比线独有的时间）�
   return lo > 0 && t - a[lo - 1] < a[lo] - t ? lo - 1 : lo;
 }
 
-async function mainSeries(me, r) {
+function mainSeries(me, r, s) { // s：1天/5年的序列（缓存或新拿到的）；其余区间从日线截
   const d = me.d;
   if (r === '1天') {
-    const s = await loadSeries(me.sym, '1d'), S = pack((s.t || []).map(toTs), s.c || []);
+    const S = pack((s.t || []).map(toTs), s.c || []);
     const day = s.day || (S.t.length ? isoD(S.t.at(-1)) : '');
     let base = s.prev;
     if (!ok(base)) { let i = d.d.length - 1; while (i >= 0 && !(d.d[i] < day && ok(d.c[i]))) i--; base = i >= 0 ? d.c[i] : S.p[0]; }
     return { ...S, base, intraday: true, day };
   }
   if (r === '5年') {
-    const s = await loadSeries(me.sym, '5y'), S = pack((s.t || []).map(toTs), s.c || []);
+    const S = pack((s.t || []).map(toTs), s.c || []);
     return { ...S, base: S.p[0], short: S.t.length > 0 && S.t[0] > S.t.at(-1) - 4.9 * 365 * 86400 };
   }
   const a = Math.max(0, d.c.length - SDAYS[r]), S = pack(d.d.slice(a).map(toTs), d.c.slice(a));
   return { ...S, base: S.p[0], short: d.c.length < SDAYS[r] };
 }
-// 大盘：按本股区间的起止时间截取，起点同一天（1天用大盘自己的昨收）
+// 大盘：按本股区间的起止时间截取，起点同一天（1天用大盘自己的昨收）。有缓存先用缓存，后台顺手刷新
 async function mktSeries(m, r, S) {
   let s;
-  if (r === '1天' || r === '5年') s = await loadSeries(m, r === '1天' ? '1d' : '5y');
-  else { const h = await loadHist(m); s = { t: h.d, c: h.c }; }
+  if (SR[r]) { const c = cget(serKey(m, SR[r])), p = loadSeries(m, SR[r]); s = c ? (p.catch(() => {}), c.v) : await p; }
+  else { const h = cachedHist(m) || await loadHist(m); loadHist(m).catch(() => {}); s = { t: h.d, c: h.c }; }
   const ts = (s.t || []).map(toTs), t0 = S.t[0], t1 = S.t.at(-1), end = S.intraday ? t0 - t0 % 86400 + 86400 : t1 + 1;
   const keep = ts.map((_, i) => i).filter(i => ts[i] >= t0 && ts[i] < end);
   const M = pack(keep.map(i => ts[i]), keep.map(i => s.c[i]));
@@ -597,19 +737,30 @@ async function drawSimple(keep) {
   const me = CUR; if (!me?.d || !$('#schart')) return;
   const r = ui.srng, tok = me.stok = (me.stok || 0) + 1, wrap = $('#cwrap');
   const live = () => CUR === me && tok === me.stok && ui.srng === r; // 快速连点只认最后一次
-  wrap.classList.add('loading'); // 旧图半透明 + 顶部细条，不清空成骨架
-  let S, M = null;
-  try { S = await mainSeries(me, r); } catch (e) {
-    if (live()) { wrap.classList.remove('loading'); $('#rsum').innerHTML = `<span class="dn">${esc(e.message)}</span><button class="small" data-act="sretry">重试</button>`; }
-    return;
+  let n = 0;
+  const draw = s => drawS(me, r, s, keep || n++ > 0, live); // 第二次（新数据替换缓存）保留缩放
+  const k = SR[r];
+  if (!k) return draw(null);
+  const sig = s => `${s?.t?.length}|${s?.t?.at(-1)}|${s?.c?.at(-1)}`;
+  let shown = null;
+  const p = loadSeries(me.sym, k, undefined, (s, m) => { // 有缓存同步先画；新数据变了才替换
+    if (!live()) return;
+    if (m.stale) { shown = sig(s); draw(s); } else if (sig(s) !== shown) later(me, () => live() && draw(s));
+  });
+  if (shown == null) wrap.classList.add('loading'); // 没缓存：旧图半透明 + 顶部细条，不清空成骨架
+  try { await p; } catch (e) {
+    if (live() && shown == null) { wrap.classList.remove('loading'); $('#rsum').innerHTML = `<span class="dn">${esc(e.message)}</span><button class="small" data-act="sretry">重试</button>`; }
   }
-  if (!live()) return;
+}
+async function drawS(me, r, s, keep, live) {
+  const my = me.dtok = (me.dtok || 0) + 1, cur = () => live() && my === me.dtok, wrap = $('#cwrap');
+  const S = mainSeries(me, r, s); let M = null;
   if (me.cmpOn && S.t.length) {
     try { M = await mktSeries(me.mkt, r, S); } catch {
-      if (!live()) return;
+      if (!cur()) return;
       me.cmpOn = false; cmpBtn(me); toast('大盘数据暂时取不到，已关闭对比');
     }
-    if (!live()) return;
+    if (!cur()) return;
   }
   wrap.classList.remove('loading');
   if (!S.t.length || !ok(S.base) || S.base <= 0) {
@@ -743,7 +894,9 @@ function drawHover(me) {
   const tip = $('#ctip'), wrap = $('#cwrap'), S = me.sv, h = me.hv; if (!tip) return;
   if (!h || !S || h.i >= S.t.length) {
     if (!tip.hidden) { tip.hidden = true; wrap.classList.remove('hov'); }
-    me.hi = -1; heroBack(me); return;
+    me.hi = -1; heroBack(me);
+    if (me.pend) { const f = me.pend; me.pend = null; f(); } // 十字线期间到的新数据，松手再画
+    return;
   }
   if (h.i !== me.hi) {
     const i = me.hi = h.i, R = me.tipR, t = S.t[i], px = S.p[i], pct = (px / S.base - 1) * 100;
@@ -779,7 +932,7 @@ function heroSet(me, px, chg, pct, label) {
 function heroBack(me) {
   if (!me.heroOn) return;
   me.heroOn = false; me.hr = null;
-  if (me.d && $('#hero')) $('#hero').innerHTML = heroHtml(me.d, me.F);
+  const h = $('#hero'); if (me.d && h) { h._h = null; setHtml(h, heroHtml(me.d, me.F)); } // 悬停改过文本节点：强制重写
 }
 
 // 触摸手势（touch-action:pan-y，见 CSS）：竖划先动 → 交给页面滚动；横划超过 8px 或按住 150ms → 十字线模式并阻止滚动；
@@ -1012,25 +1165,26 @@ async function sectors(key) {
   const nav = NAV;
   if (!$('#secbar')) shell('sectors', `<h2 class="pg">板块排行<span>各板块市值前 20 的美股</span></h2>
     <div class="scroll fade secbar" id="secbar" role="group" aria-label="选择板块"></div><div id="seclist">${skSecSum}<div class="rows">${Array(8).fill(sk('100%', 68, 16)).join('')}</div>${WAKE}</div>`);
-  try { SECT ??= await api('/sectors.json'); } catch (e) { if (nav === NAV) $('#seclist').innerHTML = errBox(e); return; }
+  // 板块名单：有缓存同步拿到（6 小时内不再请求）；第一次才等网络
+  const sp = swr('sectors', () => api('/sectors.json'), { fresh: 6 * 3600e3, maxAge: Infinity, onData: v => { if (v?.sectors?.length) SECT = v; } });
+  if (SECT) sp.catch(() => {});
+  else { try { await sp; } catch (e) { if (nav === NAV) $('#seclist').innerHTML = errBox(e); return; } }
   if (nav !== NAV) return;
+  if (!SECT) return void ($('#seclist').innerHTML = errBox('板块名单暂时取不到'));
   const list = SECT.sectors, cur = list.find(x => x.k === key) || list[0];
   CUR = { sector: cur.k };
+  ui.secr = [cur.k, ...(ui.secr || []).filter(k => k !== cur.k)].slice(0, 11); saveUi(); // 预取时最近看过的板块排前面
   const bar = $('#secbar');
   if (!bar.children.length) bar.innerHTML = list.map(x => `<button class="chip" data-act="sec" data-v="${esc(x.k)}">${esc(x.cn)}</button>`).join('');
   let on;
   for (const b of bar.children) { const y = b.dataset.v === cur.k; b.classList.toggle('on', y); b.setAttribute('aria-pressed', y); if (y) on = b; }
   bar.scrollTo({ left: on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2, behavior: REDUCED ? 'auto' : 'smooth' }); // 选中的板块居中
   bar.classList.toggle('end', bar.scrollWidth <= bar.clientWidth + 4); // 放得下就不需要右侧渐隐
-  drawSectors('loading');
-  const e = await refresh(cur.list.map(x => x.s), nav);
-  if (nav !== NAV) return;
-  drawSectors(e);
-  if (!e) { // 顺手预取下一个板块，切过去时直接有数据
-    const nx = list[(list.indexOf(cur) + 1) % list.length];
-    setTimeout(() => nav === NAV && loadQuotes(nx.list.map(x => x.s)).catch(() => {}), 1500);
-  }
+  drawSectors('loading'); // 有缓存的 20 只直接画（含排序），缺的才骨架
+  secData(cur, nav);
+  pq(secTask(list[(list.indexOf(cur) + 1) % list.length], QFRESH), true); // 顺手预取下一个板块（排在预取队列最前）
 }
+const secData = (sec, nav) => quotesSWR('sec:' + sec.k, sec.list.map(x => x.s), nav, drawSectors);
 
 function drawSectors(st) {
   const el = $('#seclist'); if (!el || !SECT || !CUR?.sector) return;
@@ -1045,14 +1199,14 @@ function drawSectors(st) {
     : st === 'loading' ? skSecSum : st instanceof Error ? errBox(st) : '';
   const right = r => r.q ? `<span class="rpx mono">${f2(r.q.price)}</span>${ok(r.q.pct) ? `<span class="badge ${cls(r.q.pct)}">${sp(r.q.pct)}</span>` : '<span></span>'}`
     : st === 'loading' ? `${sk('56px', 16)}${sk('80px', 26)}` : '<span></span><span></span>';
-  el.innerHTML = `${sum}
+  setHtml(el, `${sum}
     <div class="bar"><div class="mute" style="flex:1;font-size:13px">点任意一行看详情</div>
       <div class="seg2" role="group" aria-label="排序"><button data-act="ssort" data-v="mc" class="${ui.ssort !== 'pct' ? 'on' : ''}" aria-pressed="${ui.ssort !== 'pct'}">按市值</button><button data-act="ssort" data-v="pct" class="${ui.ssort === 'pct' ? 'on' : ''}" aria-pressed="${ui.ssort === 'pct'}">按涨跌</button></div></div>
     <div class="rows">${rows.map(r => `<div class="box row" data-go="#/s/${enc(r.s)}" role="link" tabindex="0" aria-label="${esc(r.s)} 详情">
       <span class="rk mono">${r.rank}</span>
       <div class="ri"><b class="sym">${esc(r.s)}</b><div class="nm">${esc(r.n)}</div>${ok(r.mc) && r.mc > 0 ? `<div class="mcap">市值 ${mcap(r.mc)}美元</div>` : ''}</div>
       ${right(r)}</div>`).join('')}</div>
-    <div class="note">名单按市值挑选，更新于 ${esc(SECT.updated)}（市值是当时的快照）。行情约 5 分钟更新一次，免费延迟数据。</div>`;
+    <div class="note">名单按市值挑选，更新于 ${esc(SECT.updated)}（市值是当时的快照）。行情约 5 分钟更新一次，免费延迟数据。</div>`);
 }
 
 // ---------- 交互 ----------
@@ -1188,4 +1342,19 @@ document.addEventListener('scroll', e => {
   const t = e.target;
   if (t.classList?.contains('fade')) t.classList.toggle('end', t.scrollLeft + t.clientWidth >= t.scrollWidth - 4);
 }, true);
-route();
+// 先把持久缓存读进内存再画首屏（IndexedDB 通常几十毫秒；最多等 0.8 秒，超时就先画骨架，读完的缓存下次请求时再用）
+Promise.race([cacheBoot(), new Promise(r => setTimeout(r, 800))]).then(() => {
+  migrate(); loadQ(); route();
+  setTimeout(() => prefetchRound().catch(() => {}), 4000);
+});
+
+// Service Worker：只缓存外壳（/、app.js、lwc.js、sectors.json），/api/* 不经它；壳子有新版本时给个小提示，不强制刷新
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data?.type !== 'shell-updated' || $('.newv')) return;
+    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'newv', textContent: '有新版本，刷新后生效' });
+    b.title = '点这里刷新'; b.onclick = () => location.reload();
+    document.body.append(b);
+  });
+}

@@ -294,6 +294,15 @@ def static_file(f: Path):
     return hit
 
 
+def file_meta(f: Path):
+    """静态文件的 (Content-Type, Cache-Control, 额外响应头)。
+    lwc.js（第三方库，基本不变）缓存一周；其余 no-cache + ETag/Last-Modified：每次确认，没改动回 304。
+    sw.js 必须 no-cache（Service Worker 要能随时更新），并允许根作用域。"""
+    ctype = "application/javascript; charset=utf-8" if f.suffix == ".js" else mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+    cache = "public, max-age=604800" if f.name == "lwc.js" else "no-cache"
+    return ctype, cache, [("Service-Worker-Allowed", "/")] if f.name == "sw.js" else []
+
+
 class H(BaseHTTPRequestHandler):
     def gz_ok(self):
         return "gzip" in self.headers.get("Accept-Encoding", "")
@@ -363,11 +372,10 @@ class H(BaseHTTPRequestHandler):
         f = (STATIC / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
         if not f.is_file() or STATIC.resolve() not in f.parents:
             return self.send(404, b"not found", "text/plain")
-        # lwc.js（第三方库，基本不变）缓存一周；其余 no-cache + ETag/Last-Modified：每次确认，没改动回 304
         sig, raw, gz, etag = static_file(f)
         mtime = sig[0] // 10**9
-        cache = "public, max-age=604800" if f.name == "lwc.js" else "no-cache"
-        hdrs = [("ETag", etag), ("Last-Modified", formatdate(mtime, usegmt=True))]
+        ctype, cache, extra = file_meta(f)
+        hdrs = [("ETag", etag), ("Last-Modified", formatdate(mtime, usegmt=True)), *extra]
         inm = self.headers.get("If-None-Match")
         fresh = False
         if inm is not None:  # 有 If-None-Match 时以它为准（弱比较）
@@ -383,7 +391,7 @@ class H(BaseHTTPRequestHandler):
                 self.send_header(k, v)
             self.end_headers()
             return
-        self.send(200, raw, mimetypes.guess_type(f.name)[0] or "application/octet-stream", headers=hdrs, cache=cache, gz=gz)
+        self.send(200, raw, ctype, headers=hdrs, cache=cache, gz=gz)
 
     def log_message(self, fmt, *args):
         if "/api/" in self.path and not self.path.startswith("/api/quotes"):
