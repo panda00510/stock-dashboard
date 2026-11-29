@@ -820,7 +820,7 @@ function shareCard(me) {
   // 顶部：smartpanda 品牌熊猫（与顶栏、favicon 同一个 SVG 路径）放在浅色圆角底上 + Panda 看盘 + 新加坡时间
   const T = 76, TX = X0, TY = 52, pd = document.querySelector('#pandamark path')?.getAttribute('d');
   g.beginPath(); g.roundRect ? g.roundRect(TX, TY, T, T, 22) : g.rect(TX, TY, T, T); g.fillStyle = '#fbfbf9'; g.fill();
-  if (pd) { g.save(); g.translate(TX + T / 2, TY + T / 2); const k = 54 / 395.95; g.scale(k, k); g.translate(-236.37, -239.0); /* 路径真实包围盒中心，水平垂直都居中 */ g.fillStyle = '#0c0f13'; g.fill(new Path2D(pd), 'evenodd'); g.restore(); }
+  if (pd) { g.save(); g.translate(TX + T / 2, TY + T / 2); const k = 0.95 * T / 512; g.scale(k, k); g.translate(-237, -235); /* 与 smartpanda.sg favicon 同一套中心/缩放 */ g.fillStyle = '#0c0f13'; g.fill(new Path2D(pd), 'evenodd'); g.restore(); }
   const C = (x, y, r, f) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = f; g.fill(); };
   const lx = X0 + T + 20, lw = txt('Panda ', lx, 106, `700 44px ${SANS}`, '#f5f8f6'); // 基线 = 图标中心 y(90) + 字高一半
   txt('看盘', lx + lw, 106, `600 44px ${SANS}`, '#7fd0a6');
