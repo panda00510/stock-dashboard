@@ -1,32 +1,45 @@
-// Panda 看盘 Service Worker：只管外壳，stale-while-revalidate（Render 冷启动时壳子也能瞬间出来）。
-// /api/* 一律不经过这里（数据缓存由页面里的 IndexedDB SWR 负责，避免两层缓存打架）。
-// 升级：外壳文件改了不用动这里（后台重新验证 + 页面提示“有新版本”）；改了本文件的缓存策略再把 V 加 1，激活时清掉旧缓存。
-const V = 'panda-shell-v1';
-const SHELL = ['/', '/app.js', '/lwc.js', '/sectors.json'];
-const NOTIFY = new Set(['/', '/app.js', '/lwc.js']); // sectors.json 是数据，变了不打扰用户
+// Panda 看盘 Service Worker：只管外壳，/api/* 一律不经过这里（数据缓存由页面里的 IndexedDB SWR 负责）。
+// 策略：
+//  · 页面 '/'：网络优先，3 秒内没回来（Render 冷启动）就用缓存的壳子 —— 有网时永远拿到最新版 index.html，不会卡在旧代码；
+//  · /app.js?v=… /lwc.js?v=…：地址带版本号，缓存优先（内容永不变）；新版本地址不同，自然取新的，并清掉旧版本；
+//  · /sectors.json：先给缓存，后台更新。
+// 改了本文件的策略把 V 加 1；激活时清掉旧缓存并立刻接管所有页面（skipWaiting + clients.claim）。
+const V = 'panda-shell-v2';
+const isAsset = u => /^\/(app|lwc)\.js$/.test(u.pathname);
 
-// skipWaiting 是安全的：页面的 JS 启动时已全部加载，没有按需加载的分块，不会出现新旧脚本混用
-self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).catch(() => {})); });
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k))))));
+self.addEventListener('install', e => { self.skipWaiting(); });
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  for (const k of await caches.keys()) if (k !== V) await caches.delete(k);
+  await self.clients.claim();
+})()));
+
+const timeout = (p, ms) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('timeout')), ms); p.then(v => { clearTimeout(t); ok(v); }, e => { clearTimeout(t); no(e); }); });
 
 self.addEventListener('fetch', e => {
   const r = e.request, u = new URL(r.url);
-  if (r.method !== 'GET' || u.origin !== location.origin) return;
-  const key = u.pathname === '/index.html' ? '/' : u.pathname;
-  if (!SHELL.includes(key)) return; // 包括 /api/*：直接走网络
-  e.respondWith(caches.open(V).then(async c => {
-    const old = await c.match(key);
-    const net = fetch(r).then(async res => {
-      if (res.ok) {
-        await c.put(key, res.clone());
-        if (old && NOTIFY.has(key) && old.headers.get('ETag') !== res.headers.get('ETag')) {
-          for (const w of await self.clients.matchAll({ type: 'window' })) w.postMessage({ type: 'shell-updated' });
-        }
-      }
+  if (r.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
+  if (r.mode === 'navigate' || u.pathname === '/' || u.pathname === '/index.html') {
+    e.respondWith((async () => {
+      const c = await caches.open(V);
+      const net = fetch(r).then(async res => { if (res.ok) await c.put('/', res.clone()); return res; });
+      try { return await timeout(net, 3000); }
+      catch { const old = await c.match('/'); if (old) { e.waitUntil(net.catch(() => {})); return old; } return net; }
+    })());
+  } else if (isAsset(u)) {
+    e.respondWith((async () => {
+      const c = await caches.open(V);
+      const hit = await c.match(r); if (hit) return hit;
+      const res = await fetch(r);
+      if (res.ok) { for (const k of await c.keys()) if (new URL(k.url).pathname === u.pathname) await c.delete(k); await c.put(r, res.clone()); }
       return res;
-    });
-    if (!old) return net;
-    e.waitUntil(net.catch(() => {}));
-    return old;
-  }));
+    })());
+  } else if (u.pathname === '/sectors.json') {
+    e.respondWith((async () => {
+      const c = await caches.open(V), old = await c.match(r);
+      const net = fetch(r).then(async res => { if (res.ok) await c.put(r, res.clone()); return res; });
+      if (!old) return net;
+      e.waitUntil(net.catch(() => {}));
+      return old;
+    })());
+  }
 });

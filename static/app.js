@@ -95,7 +95,7 @@ async function api(path, tries = 2, priority) {
 // ponytail: a 只在写入时落盘，重启后按“最近写入”近似 LRU；要精确 LRU 再在读时批量回写
 const MAXAGE = 3 * 864e5, QFRESH = 300e3, DFRESH = 90e3;
 const MEM = new Map(), INF = {};
-let KV = null, CAP = 8e6;
+let KV = null, CAP = 24e6;
 function cget(k, maxAge = MAXAGE) {
   const e = MEM.get(k);
   if (!e || Date.now() - e.t > maxAge) return null;
@@ -158,7 +158,7 @@ function cacheBoot() {
       try {
         const g = st('readonly').getAll();
         g.onsuccess = () => {
-          attach({ put: (k, e) => quiet(() => st('readwrite').put({ k, s: e.s, t: e.t, a: e.a })), del: k => quiet(() => st('readwrite').delete(k)) }, 8e6, g.result);
+          attach({ put: (k, e) => quiet(() => st('readwrite').put({ k, s: e.s, t: e.t, a: e.a })), del: k => quiet(() => st('readwrite').delete(k)) }, 24e6, g.result);
           done();
         };
         g.onerror = fail;
@@ -211,10 +211,13 @@ async function loadQuotes(syms) { for (const q of await fetchQ(syms)) cput('q:' 
 // 一页的报价（首页 key=home、板块 key=sec:板块）：Q 里都在 5 分钟内就不请求；否则整页一次请求，回来再 draw()（没变化 setHtml 会跳过）
 function quotesSWR(key, syms, nav, draw) {
   const live = () => nav === NAV;
+  warmDetails(syms); // 列表里出现的每一只，后台都把详情（日线 + 基本面）预取进缓存：点开就是秒开
   if (syms.every(s => isFresh(Q[s]))) { upd('ok', Math.min(...syms.map(s => Q[s]._t))); return draw(); }
   swr(key, () => fetchQ(syms), { live, track: true, onData: (v, m) => m.stale && absorbQ(v, m.ts) })
     .then(() => live() && draw(), e => live() && draw(e));
 }
+// 当前页的名单排到预取队列最前（保持页面里的顺序）；队列限速（间隔 ≥1.5 秒、同时 1 个），不会撞 60 次/分钟的限制
+function warmDetails(syms) { [...new Set(syms)].filter(s => SYM.test(s)).reverse().forEach(s => pq(detTask(s), true)); }
 // 详情页历史：只留最近 260 个交易日（够一句话看懂、1 年内的图和专业图表）
 const HK = ['d', 'o', 'h', 'l', 'c', 'v', 'chg', 'pct', 'amp', 'amt', 'ma5', 'ma20', 'ma50', 'rsi', 'dif', 'dea', 'macd'];
 const trimH = d => { const t = { ...d }, n = Math.max(0, d.d.length - 260); for (const k of HK) t[k] = d[k]?.slice(n) ?? []; return t; };
@@ -291,17 +294,18 @@ function pump() {
 }
 document.addEventListener('visibilitychange', pump);
 const younger = (k, ms) => { const c = cget(k); return !!c && Date.now() - c.t < ms; };
-const detTask = sym => ({ key: 'det:' + sym, skip: () => younger('det:' + sym, 30 * 60e3), run: () => getDetail(sym, { low: true }) });
+const detTask = sym => ({ key: 'det:' + sym, skip: () => younger('det:' + sym, 30 * 60e3), run: () => getDetail(sym, { low: true }).then(() => { const e = MEM.get('det:' + sym); if (e && CUR?.sym !== sym) e.v = undefined; }) }); // 后台预取的不在内存里留解析后的对象，只留字符串（用到再解析），省手机内存
 const secTask = (sec, age = 30 * 60e3) => ({ key: 'sec:' + sec.k, gap: 4500, skip: () => younger('sec:' + sec.k, age),
   run: () => swr('sec:' + sec.k, () => fetchQ(sec.list.map(x => x.s), true)) }); // 每个板块 20 只，后端首次要拉 yfinance：板块之间多等 3 秒
 const serTask = (sym, r) => ({ key: serKey(sym, r), skip: () => younger(serKey(sym, r), r === '1d' ? 60e3 : 3600e3), run: () => loadSeries(sym, r, 'low') });
 // 一轮：自选前 12 只的详情 → 11 个板块（最近看过的在前）；同一设备 30 分钟内只做一轮（被 429 打断的不算）
 async function prefetchRound() {
   if (navigator.connection?.saveData || Date.now() - LS.get('pfr', 0) < 30 * 60e3) return;
-  ME.watchlist.slice(0, 12).forEach(w => pq(detTask(w.sym)));
+  ME.watchlist.forEach(w => pq(detTask(w.sym)));
   if (!SECT) SECT = await swr('sectors', () => api('/sectors.json'), { fresh: Infinity, maxAge: Infinity }).catch(() => null);
-  const rec = ui.secr || [], at = s => rec.indexOf(s.k) + 1 || 99;
-  [...(SECT?.sectors || [])].sort((a, b) => at(a) - at(b)).forEach(s => pq(secTask(s)));
+  const rec = ui.secr || [], at = s => rec.indexOf(s.k) + 1 || 99, secs = [...(SECT?.sectors || [])].sort((a, b) => at(a) - at(b));
+  secs.forEach(s => pq(secTask(s)));
+  secs.forEach(s => s.list.forEach(x => pq(detTask(x.s)))); // 11 个板块 × 20 只的详情，慢慢补齐（每只约 1.5 秒，一轮约 6 分钟，缓存 30 分钟内不重复）
   pq({ key: 'done', gap: 0, run: async () => LS.set('pfr', Date.now()) });
 }
 
@@ -317,7 +321,7 @@ function upd(kind, ts) { UPD = kind ? { kind, ts } : null; drawUpd(); }
 function drawUpd() {
   const el = $('#upd'); if (!el) return;
   const { kind, ts } = UPD || {}, a = ts ? ago(ts) : '';
-  const txt = kind === 'busy' ? '更新中…' : kind === 'wake' ? (ts ? '服务器刚醒来，先显示上次的数据…' : '服务器刚醒来，正在取数据…')
+  const txt = kind === 'busy' ? (ts ? '已显示缓存 · 更新中…' : '更新中…') : kind === 'wake' ? (ts ? '已显示缓存 · 服务器刚醒来，更新稍慢…' : '服务器刚醒来，正在取数据…')
     : kind === 'ok' && ts ? (a ? `${a}更新` : '刚刚更新') : kind === 'fail' ? `显示的是 ${a || '1 分钟内'}的数据，更新失败` : '';
   el.hidden = !txt;
   if (el.textContent !== txt) { el.textContent = txt; el.title = txt; }
@@ -525,7 +529,7 @@ async function detail(sym, tab) {
       <section class="box panel" aria-label="价格走势">
         <div class="srange" role="group" aria-label="时间范围">${SRNG.map(r => `<button data-act="srng" data-v="${r}" class="${ui.srng === r ? 'on' : ''}" aria-pressed="${ui.srng === r}">${r}</button>`).join('')}</div>
         <div class="rhead" id="rhead">${HINT}</div>
-        <div class="cwrap" id="cwrap"><div class="chart simple" id="schart"></div><i class="sk cover" id="csk"></i>
+        <div class="cwrap" id="cwrap"><div class="chart simple" id="schart"></div><i class="sk cover" id="csk"><svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 72 C30 62 50 82 80 56 S130 42 160 52 S210 22 240 36 S280 16 300 26 V100 H0Z"/></svg><span>正在加载走势…</span></i>
           <span class="hld" id="hiD" hidden></span><span class="hl" id="hiL" hidden></span><span class="hld" id="loD" hidden></span><span class="hl" id="loL" hidden></span>
           <div class="ctip" id="ctip" hidden aria-hidden="true"></div>
           <button class="sreset" id="sreset" data-act="sreset" hidden aria-label="重置缩放，显示整个区间">重置</button></div>
@@ -549,10 +553,23 @@ async function detail(sym, tab) {
   const me = CUR = { sym, tab, cmp: defaultCmp(sym), autoPro: tab !== 'daily' || !!location.hash.split('/')[3], cmpOn: false, mkt: mkts[0]?.[0] };
   const live = () => CUR === me;
   const cached = cachedHist(sym); // 同时把缓存里的详情拆进 Q/H/INFO：命中就同步画出整页
+  me.skel = !cached; // 没缓存：数据到了用淡入，不闪
   if (cached) paint(me, cached);
-  else if (Q[sym]) quickHero(me, Q[sym]); // 列表里已有报价：先出名称/大价格/涨跌，其余骨架
+  else {
+    const nm = (SECT || cget('sectors', Infinity)?.v)?.sectors?.flatMap(x => x.list).find(x => x.s === sym)?.n; // 名称：名单里自带，立刻显示
+    if (nm) $('#dname').textContent = nm;
+    if (Q[sym]) quickHero(me, Q[sym]); // 列表里已有报价：先出名称/大价格/涨跌，其余骨架
+    else fetchQ([sym]).then(l => live() && !me.d && l[0] && quickHero(me, l[0])).catch(() => {}); // 没有就先要一条轻量报价（比详情快）
+    // 超过 3 秒：温和提示服务器在醒，带已等秒数
+    me.wk = setTimeout(() => {
+      if (!live() || me.d) return;
+      const t0 = Date.now() - 3000, tick = () => { const el = $('#rsum'); if (!live() || me.d || !el) return clearInterval(me.wi); el.innerHTML = `<span class="wakeline">服务器刚醒来，正在取数据…已等 ${Math.round((Date.now() - t0) / 1000)} 秒，马上好</span>`; };
+      tick(); me.wi = setInterval(tick, 1000);
+    }, 3000);
+  }
   const fail = err => {
     if (!live() || me.d) return; // 已经画了缓存：只在顶栏提示，不清页面
+    clearTimeout(me.wk); clearInterval(me.wi);
     setHtml($('#hero'), errBox(err)); $('#rsum').innerHTML = ''; $('#sum').hidden = true; $('#metrics').innerHTML = '';
   };
   getDetail(sym, { live, track: true, onData: (e, m) => {
@@ -581,6 +598,7 @@ const starLabel = on => `${ICON.star(on)}${on ? '已自选' : '加自选'}`;
 
 function paint(me, d, chart = true, keep = false) {
   if (CUR !== me) return;
+  if (me.skel) { me.skel = false; clearTimeout(me.wk); clearInterval(me.wi); for (const e of ['#hero', '#sum', '#metrics', '#rsum']) { const el = $(e); if (el) { el.classList.remove('rise'); void el.offsetWidth; el.classList.add('rise'); } } }
   me.d = d; me.F = calcFacts(d);
   $('#dname').textContent = d.name && d.name !== me.sym ? d.name : '';
   setHtml($('#hero'), heroHtml(d, me.F));
@@ -770,7 +788,7 @@ async function drawS(me, r, s, keep, live) {
     $('#snote').textContent = '';
     return;
   }
-  $('#csk')?.remove();
+  const csk = $('#csk'); if (csk) { csk.classList.add('out'); setTimeout(() => csk.remove(), 260); } // 骨架淡出，不跳
   renderSimple(me, S, M, r, keep);
 }
 
@@ -1348,13 +1366,7 @@ Promise.race([cacheBoot(), new Promise(r => setTimeout(r, 800))]).then(() => {
   setTimeout(() => prefetchRound().catch(() => {}), 4000);
 });
 
-// Service Worker：只缓存外壳（/、app.js、lwc.js、sectors.json），/api/* 不经它；壳子有新版本时给个小提示，不强制刷新
+// Service Worker：页面壳子网络优先（3 秒超时用缓存），带版本号的 JS 缓存优先；新版本 skipWaiting + clients.claim 立刻接管
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
-  navigator.serviceWorker.addEventListener('message', e => {
-    if (e.data?.type !== 'shell-updated' || $('.newv')) return;
-    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'newv', textContent: '有新版本，刷新后生效' });
-    b.title = '点这里刷新'; b.onclick = () => location.reload();
-    document.body.append(b);
-  });
 }

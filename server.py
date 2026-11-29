@@ -5,6 +5,7 @@
 """
 import functools
 import gzip
+import hashlib
 import json
 import math
 import mimetypes
@@ -281,25 +282,46 @@ GZ_EXT = {".html", ".js", ".css", ".json", ".svg", ".txt"}
 _STATIC = {}  # 路径 → ((mtime_ns, size), 原文, gzip 后或 None, ETag)
 
 
+def build_ver() -> str:
+    """版本号：Render 上用提交哈希；本地用 app.js / index.html / lwc.js / sw.js 的 mtime 摘要。写进 index.html 的资源链接 ?v=，改一次代码就换一个地址，手机不会再吃旧 JS。"""
+    c = os.environ.get("RENDER_GIT_COMMIT", "")[:7]
+    if c:
+        return c
+    h = hashlib.md5()
+    for n in ("app.js", "index.html", "lwc.js", "sw.js"):
+        try:
+            st = (STATIC / n).stat()
+            h.update(f"{n}{st.st_mtime_ns}{st.st_size}".encode())
+        except OSError:
+            pass
+    return h.hexdigest()[:7]
+
+
 def static_file(f: Path):
-    """静态文件和它的 gzip 结果按 (路径, mtime, size) 缓存在内存，文件改了才重读重压。"""
+    """静态文件和它的 gzip 结果按 (路径, mtime, size[, 版本]) 缓存在内存，文件改了才重读重压。
+    index.html 里的 /app.js、/lwc.js 会被改写成带 ?v=版本 的地址，并带上 <meta name=build>。"""
     st = f.stat()
-    sig = (st.st_mtime_ns, st.st_size)
+    ver = build_ver() if f.name == "index.html" else ""
+    sig = (st.st_mtime_ns, st.st_size, ver) if ver else (st.st_mtime_ns, st.st_size)
     hit = _STATIC.get(f)
     if hit and hit[0] == sig:
         return hit
     raw = f.read_bytes()
+    if ver:
+        for n in ("app.js", "lwc.js"):
+            raw = raw.replace(f'"/{n}"'.encode(), f'"/{n}?v={ver}"'.encode())
+        raw = raw.replace(b"<head>", f'<head><meta name="build" content="{ver}">'.encode(), 1)
     gz = gzip.compress(raw, 9, mtime=0) if f.suffix in GZ_EXT and len(raw) > 1024 else None
-    hit = _STATIC[f] = (sig, raw, gz, f'W/"{sig[0]:x}-{sig[1]:x}"')
+    hit = _STATIC[f] = (sig, raw, gz, f'W/"{sig[0]:x}-{sig[1]:x}{"-" + ver if ver else ""}"')
     return hit
 
 
-def file_meta(f: Path):
+def file_meta(f: Path, versioned=False):
     """静态文件的 (Content-Type, Cache-Control, 额外响应头)。
     lwc.js（第三方库，基本不变）缓存一周；其余 no-cache + ETag/Last-Modified：每次确认，没改动回 304。
     sw.js 必须 no-cache（Service Worker 要能随时更新），并允许根作用域。"""
     ctype = "application/javascript; charset=utf-8" if f.suffix == ".js" else mimetypes.guess_type(f.name)[0] or "application/octet-stream"
-    cache = "public, max-age=604800" if f.name == "lwc.js" else "no-cache"
+    cache = "public, max-age=31536000, immutable" if versioned and f.suffix == ".js" and f.name != "sw.js" else "public, max-age=604800" if f.name == "lwc.js" else "no-cache"
     return ctype, cache, [("Service-Worker-Allowed", "/")] if f.name == "sw.js" else []
 
 
@@ -344,7 +366,7 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         if not u.path.startswith("/api/"):
-            return self.static(u.path)
+            return self.static(u.path, "v" in q)
         LAST_HIT[0] = time.time()
         if not allow(self.ip()):
             return self.send(429, {"error": "请求太频繁，请稍后再试"}, headers=[("Retry-After", "60")])
@@ -369,13 +391,13 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, d) if d else self.send(404, {"error": "找不到该代码的数据"})
         self.send(404, {"error": "not found"})
 
-    def static(self, path):
+    def static(self, path, versioned=False):
         f = (STATIC / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
         if not f.is_file() or STATIC.resolve() not in f.parents:
             return self.send(404, b"not found", "text/plain")
         sig, raw, gz, etag = static_file(f)
         mtime = sig[0] // 10**9
-        ctype, cache, extra = file_meta(f)
+        ctype, cache, extra = file_meta(f, versioned)
         hdrs = [("ETag", etag), ("Last-Modified", formatdate(mtime, usegmt=True)), *extra]
         inm = self.headers.get("If-None-Match")
         fresh = False
@@ -427,6 +449,6 @@ def warmer():
 
 if __name__ == "__main__":
     print(f"打开 http://localhost:{PORT}  （监听 {HOST}，Ctrl+C 停止）")
-    if os.environ.get("WARM", "1" if os.environ.get("RENDER") else "0") == "1":
+    if os.environ.get("WARM") == "1":
         threading.Thread(target=warmer, daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()
