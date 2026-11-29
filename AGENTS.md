@@ -37,3 +37,6 @@
 - 主题：颜色一律走 CSS 变量，`:root` 是深色、`[data-theme=light]` 是浅色（文字对比度 ≥4.5:1）；新增颜色两套都要给。JS 里图表颜色用 `cv('--变量')` 读，涨跌色用 `colors()`（按主题取 `PAL`，再由 `applyColors()` 写到 html 上）。切主题走 `applyTheme()` → `retheme()`：简易图 `sTheme()` + `renderSimple` 重设，专业图 `drawAll()` 重建；新增图表要能被这里重画。logo 一律放白底方块。
 - 详情页右栏 `.dside`：公司卡片 `drawCo()`（`#co`，无简介整张隐藏）、新闻 `loadNews/drawNews`（`#news`，失败/空隐藏，**不要放进预取队列**）、`#sum`。分享 `ACT.share` → `shareCard()`（canvas 固定深色，数据用 `CUR.d` 和简易图当前的 `CUR.sv`，不用 lwc），下载走 `save()`。
 - 1天：服务端拉 5 天 5 分钟线取最后一个交易日，返回 `day`、`prev`（日线昨收）；时间戳是美东墙钟当 UTC 秒，前端直接按 UTC 格式化，不做换算。
+- 设计令牌与品牌（`static/index.html`）：色板取自 smartpanda.sg（墨绿 ink、纸色 paper、竹绿 bamboo、琥珀 ember）。基础令牌在 `:root` / `[data-theme=light]`（`--bg/--card/--card2/--line/--text/--hi/--mute/--accent/--accent2/--ember/--up/--dn`），文件靠后的“设计升级层”（`--fs-*` 字阶、`--sp-*` 间距、`--r/--r2/--r3` 圆角、`--e1/--e2/--e3` 层次阴影、毛玻璃顶栏/底栏、微交互）覆盖基础样式——改外观先改令牌，别在组件里写死颜色。数字统一系统无衬线 + tabular-nums（`--mono` 指向 `--sans`）。
+- Logo 用 smartpanda.sg 官方熊猫矢量（同 `static/favicon.svg`，路径内联在 index.html 的 `<symbol id=pandamark>`，分享卡也读它），不要重画；PWA 图标 `icon-192/512.png`、`apple-touch-icon.png`、`manifest.webmanifest`。
+- 微交互：`setHtml()` 对带 `data-pk` 的价格做滚动数字 + 涨跌色闪一下（`roll()`）；路由切换 `main.enter`；详情图首次 `.drawin` 从左到右画出；热力图是 squarified treemap（`treemap()`，面积∝板块市值^0.36）；都尊重 prefers-reduced-motion（`RM`）。

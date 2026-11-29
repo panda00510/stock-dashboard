@@ -366,7 +366,8 @@ def file_meta(f: Path, versioned=False):
     """静态文件的 (Content-Type, Cache-Control, 额外响应头)。
     lwc.js（第三方库，基本不变）缓存一周；其余 no-cache + ETag/Last-Modified：每次确认，没改动回 304。
     sw.js 必须 no-cache（Service Worker 要能随时更新），并允许根作用域。"""
-    ctype = "application/javascript; charset=utf-8" if f.suffix == ".js" else mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+    ctype = ("application/javascript; charset=utf-8" if f.suffix == ".js" else "application/manifest+json" if f.suffix == ".webmanifest"
+             else mimetypes.guess_type(f.name)[0] or "application/octet-stream")
     cache = "public, max-age=31536000, immutable" if versioned and f.suffix == ".js" and f.name != "sw.js" else "public, max-age=604800" if f.name == "lwc.js" else "no-cache"
     return ctype, cache, [("Service-Worker-Allowed", "/")] if f.name == "sw.js" else []
 

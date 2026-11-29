@@ -3,46 +3,49 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b0e14">
+<meta name="theme-color" content="#0a0f0d">
 <script>/* 渲染前定主题，避免闪烁：localStorage.theme = auto | light | dark（默认 auto 跟随系统）；app.js 的 applyTheme() 同一套规则 */
 (function(){var t='auto';try{t=localStorage.theme||'auto'}catch(e){}if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';
-document.documentElement.setAttribute('data-theme',t);document.querySelector('meta[name=theme-color]').content=t==='light'?'#f3f5f9':'#0b0e14'})()</script>
+document.documentElement.setAttribute('data-theme',t);document.querySelector('meta[name=theme-color]').content=t==='light'?'#f4efe6':'#0a0f0d'})()</script>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ccircle cx='9' cy='9' r='6.5' fill='%2312151c'/%3E%3Ccircle cx='31' cy='9' r='6.5' fill='%2312151c'/%3E%3Ccircle cx='20' cy='21' r='15.5' fill='%23f4f6fa'/%3E%3Cellipse cx='13.2' cy='19.5' rx='4.2' ry='5.4' transform='rotate(20 13.2 19.5)' fill='%2312151c'/%3E%3Cellipse cx='26.8' cy='19.5' rx='4.2' ry='5.4' transform='rotate(-20 26.8 19.5)' fill='%2312151c'/%3E%3Cellipse cx='20' cy='25.5' rx='2.6' ry='1.9' fill='%2312151c'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <title>Panda 看盘</title>
 <link rel="preload" as="script" href="/lwc.js">
 <link rel="preload" as="script" href="/app.js">
 <style>
 /* ===== 设计变量：间距 4/8/12/16/24；字号 页面标题 20(手机)/22(桌面)、卡片标题 16、正文 15、说明 13、最小 12 ===== */
+/* 品牌色取自 smartpanda.sg：墨绿 ink #14221c、纸色 paper #f4efe6、竹绿 bamboo、琥珀 ember #c8964e */
 :root{
-  --bg:#0b0e14;--card:#131722;--card2:#1a1f2c;--line:#252c3b;--line2:#36405a;
-  --text:#d9dce3;--hi:#f2f4f8;--mute:#98a0b2;
-  --accent:#2962ff;--accent2:#6b8cff;--warn:#f5a524;--up:#2ebd85;--dn:#f6465d;
-  --r:16px;--r2:12px;--top:52px;--tab:60px;
+  --bg:#0a0f0d;--bg2:#0e1512;--card:#121a16;--card2:#1a2520;--line:rgba(205,230,217,.09);--line2:rgba(205,230,217,.18);
+  --text:#d3dcd7;--hi:#f5f8f6;--mute:#9aa9a1;
+  --accent:#1f7a58;--accent2:#7fd0a6;--ember:#d9a85c;--warn:#e8b05a;--up:#2ebd85;--dn:#f6465d;
+  --r:20px;--r2:14px;--r3:10px;--top:56px;--tab:64px;
   --safe-b:env(safe-area-inset-bottom,0px);
-  /* 组件色：顶栏/底栏底色、骨架、强调卡渐变、提示浮层、图表（app.js 用 cv() 读）、大盘对比线、均线 */
-  --topbg:rgba(11,14,20,.9);--tabbg:rgba(14,17,25,.94);--info:#60a5fa;--tint:20%;
-  --sk1:#171c28;--sk2:#232a3a;--skf:rgba(255,255,255,.035);--sks:rgba(255,255,255,.14);
-  --hl1:#171c2b;--hlb:#2b3550;--tipbg:rgba(16,20,30,.96);--tipt:#c9cfdc;--hlbg:rgba(11,14,20,.78);
-  --ct:#aab2c3;--cg:#1a2030;--cx:#7d869a;--cl:#2a3142;--cref:#4b5466;--pl:#6b7488;--plb:#3a4256;--plt:#e5e8ef;
-  --mkc:#8da2c0;--ma5:#f5a524;--ma20:#3b82f6;--ma50:#c084fc;
+  --topbg:rgba(10,15,13,.72);--tabbg:rgba(18,26,22,.74);--info:#6fb7ff;--tint:18%;
+  --sk1:#141d19;--sk2:#212d27;--skf:rgba(255,255,255,.03);--sks:rgba(255,255,255,.13);
+  --hl1:#15251e;--hlb:rgba(127,208,166,.2);--tipbg:rgba(14,21,18,.94);--tipt:#c6d2cb;--hlbg:rgba(10,15,13,.78);
+  --ct:#a9b8b0;--cg:#18221d;--cx:#7c8b83;--cl:#2a362f;--cref:#4a5850;--pl:#6a7871;--plb:#3a463f;--plt:#e5ece8;
+  --mkc:#8fb3a0;--ma5:#e8b05a;--ma20:#4aa3ff;--ma50:#c084fc;
   --hot:#ffc24d;--cold:#8fbaff;--rb1:#2b4a8a;--rb2:#3a4560;--rb3:#7a5a1e;
+  --logo-tile:#fbfbf9;--logo-ink:#0c0f13;
   color-scheme:dark;
-  --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
 }
-/* 浅色主题：文字对比度都 ≥4.5:1；涨跌色同一约定，只是更深（--up/--dn 由 app.js colors() 按主题写到 html 上） */
+/* 浅色主题：纸色底 + 墨绿文字；文字对比度都 ≥4.5:1；涨跌色同一约定，只是更深（--up/--dn 由 app.js colors() 按主题写到 html 上） */
 [data-theme=light]{
-  --bg:#f3f5f9;--card:#fff;--card2:#eef1f6;--line:#dde2ea;--line2:#c5ccd8;
-  --text:#262b36;--hi:#0f1320;--mute:#586172;
-  --accent:#2962ff;--accent2:#2f54eb;--warn:#a14d00;--up:#06704a;--dn:#c4213a;
-  --topbg:rgba(243,245,249,.92);--tabbg:rgba(255,255,255,.95);--info:#2563eb;--tint:10%;
-  --sk1:#e6eaf0;--sk2:#f3f5f8;--skf:rgba(15,19,32,.04);--sks:rgba(15,19,32,.14);
-  --hl1:#e9eefb;--hlb:#c9d3ea;--tipbg:rgba(255,255,255,.97);--tipt:#3b4351;--hlbg:rgba(255,255,255,.85);
-  --ct:#4d5666;--cg:#e8ecf2;--cx:#8a93a3;--cl:#4d5666;--cref:#aab3c2;--pl:#8a93a3;--plb:#586172;--plt:#fff;
-  --mkc:#5f7391;--ma5:#b45309;--ma20:#1d4ed8;--ma50:#7e22ce;
+  --bg:#f4efe6;--bg2:#efe8dc;--card:#fcfaf6;--card2:#f0eadf;--line:rgba(20,34,28,.11);--line2:rgba(20,34,28,.22);
+  --text:#323c36;--hi:#14221c;--mute:#566159;
+  --accent:#18523c;--accent2:#256e51;--ember:#9a6728;--warn:#8f5a14;--up:#06704a;--dn:#c4213a;
+  --topbg:rgba(244,239,230,.76);--tabbg:rgba(252,250,246,.8);--info:#1d5fc4;--tint:11%;
+  --sk1:#e9e2d4;--sk2:#f6f1e7;--skf:rgba(20,34,28,.04);--sks:rgba(20,34,28,.14);
+  --hl1:#e6efe7;--hlb:rgba(24,82,60,.2);--tipbg:rgba(252,250,246,.97);--tipt:#3a453f;--hlbg:rgba(252,250,246,.88);
+  --ct:#4a554e;--cg:#e6dfd0;--cx:#8a948d;--cl:#4a554e;--cref:#aab2a9;--pl:#8a948d;--plb:#566159;--plt:#fff;
+  --mkc:#587566;--ma5:#b45309;--ma20:#1d4ed8;--ma50:#7e22ce;
   --hot:#a14d00;--cold:#1d4ed8;--rb1:#9db8ef;--rb2:#c9cfdb;--rb3:#e6c27a;
+  --logo-tile:#fbfbf9;--logo-ink:#14221c;
   color-scheme:light;
 }
 [data-theme=light] .tg.good{background:#ddf3ea;color:#0a6644}
@@ -415,40 +418,166 @@ tbody tr:hover td{background:var(--card2)}
   background:var(--card2);border:1px solid var(--line2);color:var(--text);font-size:13px;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35)}
 @media(min-width:768px){.newv{bottom:24px}}
 
+/* ===== 设计升级层：令牌（字阶/间距/圆角/层次）+ 玻璃 + 微交互。放在最后，覆盖前面的基础样式 ===== */
+:root{
+  --fs-1:12px;--fs-2:13px;--fs-3:15px;--fs-4:17px;--fs-5:20px;--fs-6:28px;--fs-7:40px;--fs-8:56px;
+  --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:24px;--sp-6:32px;
+  --ease:cubic-bezier(.22,.8,.24,1);
+  /* 层次：1 发丝线+微阴影（卡片）  2 悬浮（hover/弹出）  3 浮层（底栏、引导） */
+  --e1:0 1px 0 rgba(255,255,255,.05) inset,0 1px 2px rgba(0,0,0,.4),0 12px 28px -16px rgba(0,0,0,.75);
+  --e2:0 1px 0 rgba(255,255,255,.07) inset,0 2px 6px rgba(0,0,0,.4),0 20px 44px -18px rgba(0,0,0,.85);
+  --e3:0 1px 0 rgba(255,255,255,.08) inset,0 4px 12px rgba(0,0,0,.35),0 24px 56px -16px rgba(0,0,0,.9);
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,"Segoe UI",Roboto,sans-serif;
+  --mono:var(--sans);  /* 数字不再用等宽字体：系统无衬线 + tabular-nums，数字对齐又更好看 */
+}
+[data-theme=light]{
+  --e1:0 1px 2px rgba(20,34,28,.06),0 10px 24px -14px rgba(20,34,28,.2);
+  --e2:0 2px 6px rgba(20,34,28,.08),0 18px 40px -16px rgba(20,34,28,.26);
+  --e3:0 4px 12px rgba(20,34,28,.1),0 24px 52px -14px rgba(20,34,28,.3);
+}
+body{font-family:var(--sans);font-variant-numeric:tabular-nums;letter-spacing:.003em;
+  background:radial-gradient(120% 56% at 50% -12%,color-mix(in srgb,var(--accent) 22%,transparent),transparent 62%) no-repeat fixed,var(--bg)}
+[data-theme=light] body{background:radial-gradient(120% 50% at 50% -10%,rgba(200,150,78,.16),transparent 62%) no-repeat fixed,var(--bg)}
+.mono{font-family:var(--sans);font-feature-settings:"tnum" 1;letter-spacing:-.012em}
+.ctip .r .n{font-family:var(--sans)}
+
+/* 卡片：渐变底 + 发丝线 + 分层阴影 */
+.box{background:linear-gradient(180deg,color-mix(in srgb,var(--hi) 4%,var(--card)),var(--card));border:1px solid var(--line);box-shadow:var(--e1)}
+.mkt,.secsum,.sumcard{background:linear-gradient(155deg,var(--hl1),var(--card) 78%);border-color:var(--hlb)}
+.card,.row,.mk,.heat a,.chip,.small,.ghost,.primary,.icon,.star,.seg2 button,.srange button,.upd,.tabbar a{transition:transform .14s var(--ease),box-shadow .2s,background-color .2s,border-color .2s,color .2s,filter .2s}
+.card:active,.row:active,.mk:active,.heat a:active,.chip:active,.small:active,.ghost:active,.primary:active,.star:active,.icon:active{transform:scale(.97)}
+@media(hover:hover){
+  .card:hover,.row:hover,.mk:hover{transform:translateY(-2px);box-shadow:var(--e2);border-color:var(--line2)}
+  .card:active,.row:active,.mk:active{transform:scale(.985)}
+  .chip:hover,.small:hover,.ghost:hover{border-color:var(--accent2);color:var(--hi)}
+}
+:focus-visible{outline:2px solid var(--accent2);outline-offset:3px}
+
+/* 顶栏 / 底栏：毛玻璃 */
+.top{background:var(--topbg);backdrop-filter:blur(22px) saturate(1.5);-webkit-backdrop-filter:blur(22px) saturate(1.5);border-bottom:1px solid transparent;transition:border-color .25s,box-shadow .25s}
+.top.scrolled{border-bottom-color:var(--line);box-shadow:0 10px 28px -20px rgba(0,0,0,.6)}
+.logo{gap:10px;font-size:18px;font-weight:650;letter-spacing:-.012em}
+.logo .lm{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:var(--logo-tile);box-shadow:0 0 0 1px var(--line2),0 4px 12px -6px rgba(0,0,0,.5)}
+.logo .lm svg{width:22px;height:19px;fill:var(--logo-ink)}
+.logo .wm i{font-style:normal;font-weight:560;color:var(--accent2);margin-left:1px}
+.icon:hover{background:color-mix(in srgb,var(--hi) 7%,transparent)}
+.tabbar{left:12px;right:12px;bottom:calc(8px + var(--safe-b));height:var(--tab);padding:6px;gap:4px;border:1px solid var(--line);border-radius:26px;
+  background:var(--tabbg);backdrop-filter:blur(24px) saturate(1.6);-webkit-backdrop-filter:blur(24px) saturate(1.6);box-shadow:var(--e3)}
+.tabbar a{border-radius:20px;gap:2px;font-size:11.5px;letter-spacing:.02em}
+.tabbar a.on{background:color-mix(in srgb,var(--accent2) 17%,transparent);color:var(--hi)}
+.tabbar a.on svg{color:var(--accent2);transform:translateY(-1px)}
+main{padding-bottom:calc(var(--tab) + 36px + var(--safe-b))}
+@supports not (backdrop-filter:blur(1px)){.top{background:var(--bg)}.tabbar{background:var(--card)}}
+
+/* 页面切换 */
+main.enter{animation:pageIn .3s var(--ease)}
+@keyframes pageIn{from{opacity:.25;transform:translateY(10px)}}
+
+/* 按钮 / 分段 */
+.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 100%,#fff 16%),var(--accent));color:#fff;box-shadow:0 1px 0 rgba(255,255,255,.2) inset,0 8px 18px -8px color-mix(in srgb,var(--accent) 80%,#000)}
+.search input{background:var(--card);border-radius:var(--r2);height:50px;box-shadow:var(--e1)}
+.search input:focus{border-color:var(--accent2);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent2) 20%,transparent)}
+.chip.on{background:var(--hi);color:var(--bg)}
+.seg2{border-radius:var(--r2);box-shadow:var(--e1)}
+.seg2 button.on{background:color-mix(in srgb,var(--accent2) 18%,var(--card2));color:var(--hi)}
+.srange{background:color-mix(in srgb,var(--hi) 6%,var(--card2));padding:4px;border-radius:16px}
+.srange button{border-radius:12px;height:42px}
+.srange button.on{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 100%,#fff 14%),var(--accent));color:#fff;box-shadow:0 6px 14px -6px color-mix(in srgb,var(--accent) 90%,#000)}
+.star.on{color:var(--ember);border-color:color-mix(in srgb,var(--ember) 50%,transparent);background:color-mix(in srgb,var(--ember) 10%,transparent)}
+.badge{border-radius:999px;padding:3px 10px}
+.badge.up{background:color-mix(in srgb,var(--up) 15%,transparent)}.badge.dn{background:color-mix(in srgb,var(--dn) 15%,transparent)}
+.tg{padding:3px 10px}
+
+/* 排版：更大的 hero 数字、统一的小节标题 */
+.hero{min-height:132px}
+.hero .price{font-size:clamp(46px,14.5vw,60px);font-weight:700;line-height:1;letter-spacing:-.04em;margin-top:2px}
+.hero .price small{font-size:14px;letter-spacing:0;font-weight:500}
+.chgrow{margin-top:10px;font-size:var(--fs-4)}
+.chgrow .chip2{padding:4px 14px}
+.verdict{margin-top:12px;font-size:var(--fs-3);line-height:1.6}
+.sec{margin:28px 4px 12px;font-size:var(--fs-4);font-weight:700;letter-spacing:-.01em}
+.pg{font-size:var(--fs-5);font-weight:700;letter-spacing:-.015em}
+.dbar .t .sym{font-size:19px;font-weight:700}
+.sym{letter-spacing:.01em}
+.c-px .px{font-size:19px;font-weight:650;letter-spacing:-.02em}
+.card{padding:16px 12px 14px 18px}
+.card .sym{font-size:17px}
+.rpx{font-size:17px;font-weight:650;letter-spacing:-.02em}
+.mk .p{font-size:17px;font-weight:650;letter-spacing:-.02em}
+.mkt{padding:16px 18px}
+.mkt .line{font-size:18px;font-weight:650;line-height:1.5;letter-spacing:-.01em;margin:6px 0 12px}
+.secsum .big{font-size:32px;font-weight:700;letter-spacing:-.03em}
+.sumcard{padding:18px}
+.disc{margin:28px 0 8px;letter-spacing:.02em}
+.co{padding:16px;gap:14px}
+.co-logo,.co-av{width:52px;height:52px;border-radius:14px}
+.co-logo{box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.news{padding:16px}
+.news li a{text-decoration-thickness:1px}
+
+/* 骨架屏 shimmer：更柔和，与真实内容同圆角 */
+.sk{border-radius:12px;background:linear-gradient(100deg,var(--sk1) 30%,var(--sk2) 50%,var(--sk1) 70%);background-size:300% 100%;animation:sk 1.9s ease-in-out infinite}
+
+/* 热力图：treemap，面积 ≈ 板块市值（取平方根缓和），颜色按平均涨跌 */
+.heat{position:relative;display:block;aspect-ratio:1/.92;max-height:420px;border-radius:var(--r);overflow:hidden;margin-bottom:4px;box-shadow:var(--e1);background:var(--card)}
+.heat a{position:absolute;display:flex;flex-direction:column;justify-content:flex-end;min-height:0;padding:10px 12px;border:2px solid var(--bg);border-radius:0;background-clip:padding-box;color:var(--hi);overflow:hidden;
+  --c:var(--mute);--m:0%;background:linear-gradient(155deg,color-mix(in srgb,var(--c) calc(var(--m) + 8%),var(--card)),color-mix(in srgb,var(--c) var(--m),var(--card)))}
+.heat a b{font-size:13px;font-weight:650;letter-spacing:0}
+.heat a span{font-size:13px;font-weight:650;opacity:.92}
+.heat a[data-s=l] b{font-size:17px}.heat a[data-s=l] span{font-size:24px;font-weight:700;letter-spacing:-.03em}
+.heat a[data-s=m] b{font-size:14px}.heat a[data-s=m] span{font-size:16px;font-weight:700}
+.heat a[data-s=s]{padding:6px 8px}.heat a[data-s=s] b{font-size:12px}.heat a[data-s=s] span{font-size:12.5px}
+.heat a.na{--c:transparent;--m:0%;background:var(--card2);color:var(--mute)}
+.heat .u1{--c:var(--up);--m:24%}.heat .u2{--c:var(--up);--m:44%}.heat .u3{--c:var(--up);--m:62%}
+.heat .d1{--c:var(--dn);--m:24%}.heat .d2{--c:var(--dn);--m:44%}.heat .d3{--c:var(--dn);--m:62%}
+.heat .f0{--c:var(--mute);--m:20%}
+@media(hover:hover){.heat a:hover{filter:brightness(1.14);z-index:1}}
+.hnote{margin:8px 6px 20px}
+
+/* 引导卡片 / 浮层：玻璃 + 柔和投影 */
+.tour{background:var(--tabbg);backdrop-filter:blur(24px) saturate(1.5);-webkit-backdrop-filter:blur(24px) saturate(1.5);border-radius:24px;box-shadow:var(--e3);padding:14px 18px 18px;bottom:calc(var(--tab) + 18px + var(--safe-b))}
+.tour h3{font-size:var(--fs-4)}
+.sheet{background:var(--card);box-shadow:var(--e3);border-radius:28px 28px 0 0}
+.toast{background:var(--hi);color:var(--bg);box-shadow:var(--e3);border-radius:999px;padding:12px 20px;font-weight:600}
+.newv{background:var(--tabbg);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:var(--e2)}
+.ctip{box-shadow:var(--e2);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+
+/* 价格滚动：数字变化时短暂染上涨跌色 */
+.tk-up{animation:tkU .9s ease-out}.tk-dn{animation:tkD .9s ease-out}
+@keyframes tkU{from{color:var(--up)}}@keyframes tkD{from{color:var(--dn)}}
+/* 图表：首次出现从左到右“画”出来 */
+.drawin{animation:drawin .75s var(--ease)}
+@keyframes drawin{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+.empty-st svg,.err svg{filter:drop-shadow(0 6px 14px color-mix(in srgb,var(--accent2) 25%,transparent))}
+
 @media(prefers-reduced-motion:reduce){
   *,*:before,*:after{transition:none!important;scroll-behavior:auto!important}
-  .sk,.rise,.sheet,.sheet-bg,.tour,.cwrap.loading:after{animation:none!important}
+  .sk,.rise,.sheet,.sheet-bg,.tour,.cwrap.loading:after,main.enter,.drawin,.tk-up,.tk-dn{animation:none!important}
   .wake{animation-duration:.01ms}
 }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="pandamark" viewBox="28 58 418 354"><path d="M 114.500 65.954 C 102.427 68.582, 90.119 75.639, 82.462 84.324 C 76.509 91.076, 70.364 103.593, 68.382 113 C 65.512 126.625, 67.613 144.702, 73.622 158.093 L 76.150 163.726 73.062 168.745 C 66.132 180.008, 55.837 204.321, 49.209 225.076 C 35.559 267.819, 34.810 306.439, 47.054 336.130 C 61.409 370.943, 94.268 394.664, 143 405.394 C 193.337 416.477, 271.315 414.542, 324 400.903 C 374.279 387.886, 407.376 364.811, 423.544 331.500 C 442.086 293.301, 436.568 239.960, 408.374 184.841 C 405.354 178.937, 402.832 173.296, 402.768 172.304 C 402.704 171.312, 404.493 166.675, 406.743 162 C 412.457 150.127, 414.359 140.577, 413.783 126.652 C 413.424 118.001, 412.729 113.823, 410.682 108.023 C 405.508 93.365, 394.965 81.463, 381.500 75.079 C 359.675 64.732, 332.215 69.353, 311.266 86.897 C 303.750 93.192, 295.123 103.964, 291.724 111.300 L 289.500 116.100 284.500 115.509 C 281.750 115.183, 274.325 114.275, 268 113.490 C 244.682 110.595, 211.779 112.057, 198.696 116.568 C 196.053 117.480, 193.769 118.062, 193.620 117.862 C 193.470 117.663, 191.683 113.940, 189.647 109.589 C 177.286 83.170, 154.264 66.757, 127.829 65.520 C 122.698 65.280, 116.700 65.475, 114.500 65.954 M 221.500 121.699 C 215.445 122.249, 201.752 125.084, 199.571 126.240 C 198.510 126.802, 194.167 127.651, 189.920 128.126 C 157.413 131.763, 120.376 144.011, 97.748 158.607 C 86.571 165.816, 82.308 170.422, 76.977 181.047 C 46.933 240.915, 39.500 298.294, 56.951 335.619 C 73.941 371.955, 108.710 391.971, 170 400.697 C 187.690 403.215, 248.607 403.225, 270.662 400.712 C 348.411 391.855, 394.470 368.752, 414.870 328.379 C 427.599 303.187, 428.521 268.076, 417.420 231.236 C 413.436 218.015, 404.800 197.092, 398.876 186.309 C 393.301 176.162, 378.725 163.689, 356.855 150.352 C 335.858 137.547, 318.932 131.214, 294.393 126.982 C 263.183 121.599, 240.625 119.964, 221.500 121.699 M 287.773 167.555 C 279.662 169.521, 273.250 173.060, 267.719 178.623 C 261.971 184.402, 258.921 189.415, 255.902 198.038 C 252.577 207.537, 252.593 227.003, 255.936 239 C 266.887 278.302, 300.579 309.899, 333.500 311.741 C 353.724 312.873, 368.570 304.496, 376.726 287.350 C 383.365 273.393, 384.226 258.194, 379.437 239.489 C 370.443 204.353, 341.038 173.992, 309.792 167.581 C 300.607 165.697, 295.464 165.691, 287.773 167.555 M 167.335 170.096 C 164.494 170.571, 158.445 172.319, 153.892 173.980 C 117.282 187.341, 88 226.212, 88 261.450 C 88 282.610, 96.183 296.894, 112.846 304.819 C 119.279 307.879, 121.410 308.372, 129.973 308.785 C 142.206 309.374, 152.187 307.341, 164 301.856 C 186.814 291.262, 205.201 272.842, 215.956 249.804 C 221.069 238.851, 222.963 231.513, 223.648 220 C 225.685 185.747, 201.572 164.378, 167.335 170.096 M 299.344 221.031 C 290.801 222.743, 282.497 229.080, 278.418 237 C 275.555 242.558, 275.953 253.195, 279.263 259.620 C 287.537 275.675, 309.537 279.582, 323.799 267.528 C 334.815 258.217, 335.419 239.572, 325.040 229.194 C 318.374 222.528, 308.123 219.271, 299.344 221.031 M 151.435 231.890 C 133.242 240.154, 129.295 263.133, 143.821 276.227 C 149.656 281.487, 154.300 283.262, 162.500 283.367 C 173.732 283.511, 183.191 278.064, 188.320 268.500 C 189.995 265.376, 190.469 262.747, 190.483 256.500 C 190.498 249.565, 190.136 247.880, 187.763 243.845 C 184.632 238.517, 178.530 233.313, 173.175 231.400 C 167.653 229.428, 156.292 229.684, 151.435 231.890 M 298.500 247.161 C 292.851 250.267, 291.129 258.351, 295.054 263.341 C 297.915 266.979, 303.689 268.588, 308.356 267.047 C 317.670 263.974, 318.896 251.505, 310.316 247.117 C 307.547 245.701, 301.111 245.725, 298.500 247.161 M 159.400 260.400 C 153.635 266.165, 155.381 274.335, 163.031 277.396 C 170.127 280.235, 176.592 277.337, 179.079 270.204 C 179.985 267.603, 179.854 266.366, 178.341 263.277 C 176.141 258.783, 173.017 257.035, 167.150 257.015 C 163.526 257.002, 162.233 257.567, 159.400 260.400 M 222.951 300.061 C 210.734 301.860, 198.321 308.565, 194.209 315.588 C 189.759 323.187, 192.949 332.146, 202.286 338.277 C 208.372 342.272, 215.341 344.788, 222.733 345.656 L 228 346.275 228 357.979 L 228 369.682 222.750 370.867 C 215.952 372.401, 209.956 375.822, 208.030 379.265 C 205.757 383.329, 208.034 386.768, 215.452 390.473 C 220.537 393.013, 222.810 393.502, 231.065 393.834 C 256.097 394.839, 269.420 381.662, 251.680 373.443 C 248.839 372.127, 244.598 370.762, 242.257 370.411 L 238 369.773 238 358.406 C 238 347.407, 238.073 347.025, 240.250 346.624 C 241.488 346.395, 245.425 345.676, 249 345.024 C 262.399 342.582, 274.072 334.465, 275.555 326.560 C 276.738 320.250, 275.272 316.135, 270.014 311.014 C 260.533 301.779, 241.449 297.337, 222.951 300.061 M 227.718 310.030 C 217.539 312.592, 215.362 316.560, 222 320.449 C 226.998 323.378, 242.685 323.408, 248.500 320.500 C 254.427 317.536, 254.462 314.534, 248.599 311.941 C 243.300 309.597, 233.135 308.667, 227.718 310.030" fill-rule="evenodd"/></symbol></svg>
 <header class="top">
-  <a class="logo" href="#/" aria-label="Panda 看盘 首页"><svg viewBox="0 0 40 40" width="28" height="28" aria-hidden="true">
-    <circle cx="9" cy="9" r="6.5" fill="#2a2f3a"/><circle cx="31" cy="9" r="6.5" fill="#2a2f3a"/>
-    <circle class="pf" cx="20" cy="21" r="15.5" fill="#f4f6fa"/>
-    <ellipse cx="13.2" cy="19.5" rx="4.2" ry="5.4" transform="rotate(20 13.2 19.5)" fill="#12151c"/>
-    <ellipse cx="26.8" cy="19.5" rx="4.2" ry="5.4" transform="rotate(-20 26.8 19.5)" fill="#12151c"/>
-    <circle cx="13.6" cy="19.6" r="1.5" fill="#fff"/><circle cx="26.4" cy="19.6" r="1.5" fill="#fff"/>
-    <ellipse cx="20" cy="25.5" rx="2.6" ry="1.9" fill="#12151c"/>
-    <path d="M16.6 29.2q3.4 2.8 6.8 0" fill="none" stroke="#12151c" stroke-width="1.5" stroke-linecap="round"/></svg><span>Panda <i>看盘</i></span></a>
+  <a class="logo" href="#/" aria-label="Panda 看盘 首页"><span class="lm"><svg viewBox="28 58 418 354" aria-hidden="true"><use href="#pandamark"/></svg></span><span class="wm">Panda <i>看盘</i></span></a>
   <nav class="topnav" aria-label="主导航"><a href="#/" data-nav="home">自选</a><a href="#/sectors" data-nav="sectors">板块</a></nav>
   <button class="upd" id="upd" type="button" hidden aria-live="polite"></button>
-  <button class="icon" type="button" data-act="settings" aria-label="设置"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+  <button class="icon" type="button" data-act="settings" aria-label="设置"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
     <path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg></button>
 </header>
 <main id="main">
-  <div class="sk" style="height:116px;margin-bottom:12px;border-radius:16px"></div>
-  <div class="heat"><i class="sk" style="height:52px;border-radius:10px"></i><i class="sk" style="height:52px;border-radius:10px"></i><i class="sk" style="height:52px;border-radius:10px"></i><i class="sk" style="height:52px;border-radius:10px"></i><i class="sk" style="height:52px;border-radius:10px"></i><i class="sk" style="height:52px;border-radius:10px"></i><i class="sk" style="height:52px;border-radius:10px"></i><i class="sk" style="height:52px;border-radius:10px"></i><i class="sk" style="height:52px;border-radius:10px"></i><i class="sk" style="height:52px;border-radius:10px"></i><i class="sk" style="height:52px;border-radius:10px"></i></div>
+  <div class="sk" style="height:132px;margin-bottom:12px;border-radius:20px"></div>
+  <div class="heat"><i class="sk" style="position:absolute;inset:0;border-radius:inherit"></i></div>
   <div style="height:38px"></div>
   <div class="sk" style="height:48px;margin-bottom:12px;border-radius:12px"></div>
-  <div class="strip"><i class="sk" style="height:72px;border-radius:16px"></i><i class="sk" style="height:72px;border-radius:16px"></i><i class="sk" style="height:72px;border-radius:16px"></i></div>
-  <div class="cards"><i class="sk" style="height:148px;border-radius:16px"></i><i class="sk" style="height:148px;border-radius:16px"></i><i class="sk" style="height:148px;border-radius:16px"></i></div>
+  <div class="strip"><i class="sk" style="height:72px;border-radius:20px"></i><i class="sk" style="height:72px;border-radius:20px"></i><i class="sk" style="height:72px;border-radius:20px"></i></div>
+  <div class="cards"><i class="sk" style="height:148px;border-radius:20px"></i><i class="sk" style="height:148px;border-radius:20px"></i><i class="sk" style="height:148px;border-radius:20px"></i></div>
   <p class="wake">服务器刚醒来，正在取数据，请稍等…</p>
 </main>
 <nav class="tabbar" aria-label="主导航">
-  <a href="#/" data-nav="home"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>自选</a>
-  <a href="#/sectors" data-nav="sectors"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6M3 20h18"/></svg>板块</a>
+  <a href="#/" data-nav="home"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>自选</a>
+  <a href="#/sectors" data-nav="sectors"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6M3 20h18"/></svg>板块</a>
 </nav>
 <script defer src="/lwc.js"></script>
 <script defer src="/app.js"></script>
