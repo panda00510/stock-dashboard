@@ -421,6 +421,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Robots-Tag", "noindex, nofollow")
         for k, v in headers:
             self.send_header(k, v)
         self.end_headers()
@@ -442,6 +443,8 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        if u.path == "/robots.txt":
+            return self.send(200, b"User-agent: *\nDisallow: /\n", "text/plain; charset=utf-8")
         if not u.path.startswith("/api/"):
             return self.static(u.path, "v" in q)
         LAST_HIT[0] = time.time()
@@ -493,7 +496,7 @@ class H(BaseHTTPRequestHandler):
                 pass
         if fresh:
             self.send_response(304)
-            for k, v in hdrs + [("Cache-Control", cache)] + ([("Vary", "Accept-Encoding")] if gz is not None else []):
+            for k, v in hdrs + [("Cache-Control", cache), ("X-Robots-Tag", "noindex, nofollow")] + ([("Vary", "Accept-Encoding")] if gz is not None else []):
                 self.send_header(k, v)
             self.end_headers()
             return

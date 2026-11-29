@@ -46,3 +46,41 @@ assert server.file_meta(server.STATIC / "index.html")[:2] == ("text/html", "no-c
 assert server.file_meta(server.STATIC / "lwc.js")[1].startswith("public, max-age=")
 assert server.file_meta(server.STATIC / "app.js")[2] == []
 print("server ok")
+
+# 防收录：所有响应带 X-Robots-Tag；/robots.txt 禁止抓取（不联网）
+import http.client
+from http.server import ThreadingHTTPServer
+
+http_ready = threading.Event()
+httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.H)
+threading.Thread(target=lambda: (http_ready.set(), httpd.serve_forever()), daemon=True).start()
+http_ready.wait(2)
+host, port = httpd.server_address
+
+
+def http_get(path, headers=None, method="GET"):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request(method, path, headers=headers or {})
+    resp = conn.getresponse()
+    body = resp.read()
+    hdrs = dict(resp.getheaders())
+    conn.close()
+    return resp.status, hdrs, body
+
+
+st, hdrs, body = http_get("/")
+assert st == 200 and hdrs.get("X-Robots-Tag") == "noindex, nofollow"
+assert b'name="robots" content="noindex, nofollow"' in body
+st, hdrs, body = http_get("/robots.txt")
+assert st == 200 and hdrs.get("X-Robots-Tag") == "noindex, nofollow"
+assert hdrs.get("Content-Type", "").startswith("text/plain")
+assert body == b"User-agent: *\nDisallow: /\n"
+st, hdrs, _ = http_get("/app.js")
+etag = hdrs.get("ETag")
+assert st == 200 and etag and hdrs.get("X-Robots-Tag") == "noindex, nofollow"
+st, hdrs, body = http_get("/app.js", headers={"If-None-Match": etag})
+assert st == 304 and hdrs.get("X-Robots-Tag") == "noindex, nofollow" and body == b""
+st, hdrs, _ = http_get("/api/not-a-real-endpoint")
+assert st == 404 and hdrs.get("X-Robots-Tag") == "noindex, nofollow"
+httpd.shutdown()
+print("noindex ok")
