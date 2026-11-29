@@ -5,6 +5,7 @@
 """
 import functools
 import json
+import math
 import mimetypes
 import os
 import re
@@ -13,6 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timezone
+from email.utils import formatdate, parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -159,7 +161,7 @@ def fundamentals(t: str):
     try:
         i = yf.Ticker(t).info
         if i.get("quoteType") or i.get("marketCap"):
-            out = {"sym": t, **{k: i.get(k) for k in keys}}
+            out = {"sym": t, **{k: fin(i.get(k)) for k in keys}}
     except Exception:
         pass
     ttl = 6 * 3600
@@ -175,6 +177,11 @@ def fundamentals(t: str):
     with LOCK:
         _MEM[("info", t)] = (time.time(), out, ttl)
     return out
+
+
+def fin(v):
+    """Yahoo 偶尔给 NaN/Infinity（如亏损公司的 PE）：JSON 不允许，当成缺失。"""
+    return None if isinstance(v, float) and not math.isfinite(v) else v
 
 
 def r2(x):
@@ -238,13 +245,13 @@ def allow(ip: str, now=None) -> bool:
 
 # ---------- HTTP ----------
 class H(BaseHTTPRequestHandler):
-    def send(self, code, body, ctype="application/json; charset=utf-8", headers=()):
+    def send(self, code, body, ctype="application/json; charset=utf-8", headers=(), cache="no-store"):
         if not isinstance(body, bytes):
             body = json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         for k, v in headers:
             self.send_header(k, v)
@@ -292,7 +299,17 @@ class H(BaseHTTPRequestHandler):
         f = (STATIC / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
         if not f.is_file() or STATIC.resolve() not in f.parents:
             return self.send(404, b"not found", "text/plain")
-        self.send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+        # no-cache + Last-Modified：每次都向服务器确认，没改动就回 304，lwc.js 等不用重下
+        mtime = int(f.stat().st_mtime)
+        try:
+            if int(parsedate_to_datetime(self.headers.get("If-Modified-Since", "")).timestamp()) >= mtime:
+                self.send_response(304)
+                self.end_headers()
+                return
+        except (TypeError, ValueError, AttributeError):
+            pass
+        self.send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream",
+                  headers=[("Last-Modified", formatdate(mtime, usegmt=True))], cache="no-cache")
 
     def log_message(self, fmt, *args):
         if "/api/" in self.path and not self.path.startswith("/api/quotes"):
