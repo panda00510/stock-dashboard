@@ -557,6 +557,30 @@ main.enter{animation:pageIn .3s var(--ease)}
   .sk,.rise,.sheet,.sheet-bg,.tour,.cwrap.loading:after,main.enter,.drawin,.tk-up,.tk-dn{animation:none!important}
   .wake{animation-duration:.01ms}
 }
+
+/* —— v12：顶栏主题切换、搜索图标、视图图标、前三名次、指数卡涨跌色 —— */
+#thm .i-sun{display:none}
+:root[data-theme="dark"] #thm .i-sun{display:block}
+:root[data-theme="dark"] #thm .i-moon{display:none}
+:root[data-theme="light"] #thm .i-sun{display:none}
+:root[data-theme="light"] #thm .i-moon{display:block}
+#thm{transition:transform .35s var(--ease),background-color .2s,color .2s}
+#thm:active{transform:rotate(25deg) scale(.92)}
+.upd:not([hidden])~#thm{margin-left:0}
+.sbox{position:relative;flex:1;min-width:0;display:block}
+.sbox>svg{position:absolute;left:15px;top:50%;transform:translateY(-50%);color:var(--mute);pointer-events:none}
+.sbox input{width:100%;padding-left:42px}
+.sbox:focus-within>svg{color:var(--accent2)}
+.seg2 button{display:inline-flex;align-items:center;gap:5px}
+.seg2 button svg{flex:none;opacity:.85}
+.rk.t1,.rk.t2,.rk.t3{display:grid;place-items:center;width:26px;height:26px;margin:0 auto;border-radius:50%;font-weight:700;color:var(--ink,#14221c)}
+.rk.t1{background:var(--ember);box-shadow:0 0 0 3px color-mix(in srgb,var(--ember) 24%,transparent)}
+.rk.t2{background:color-mix(in srgb,var(--mute) 55%,var(--card));color:#fff}
+.rk.t3{background:color-mix(in srgb,var(--ember) 45%,var(--card2));color:var(--hi)}
+.mk.up{background:linear-gradient(180deg,color-mix(in srgb,var(--up) 9%,var(--card)),var(--card));border-color:color-mix(in srgb,var(--up) 22%,var(--line))}
+.mk.dn{background:linear-gradient(180deg,color-mix(in srgb,var(--dn) 9%,var(--card)),var(--card));border-color:color-mix(in srgb,var(--dn) 22%,var(--line))}
+.mk .c{display:flex;align-items:center;gap:3px}
+.mk .c i{font-style:normal;font-size:9px}
 </style>
 </head>
 <body>
@@ -565,6 +589,7 @@ main.enter{animation:pageIn .3s var(--ease)}
   <a class="logo" href="#/" aria-label="Panda 看盘 首页"><span class="lm"><svg viewBox="38.39 65.42 395.95 347.16" aria-hidden="true"><use href="#pandamark"/></svg></span><span class="wm">Panda <i>看盘</i></span></a>
   <nav class="topnav" aria-label="主导航"><a href="#/" data-nav="home">自选</a><a href="#/sectors" data-nav="sectors">板块</a></nav>
   <button class="upd" id="upd" type="button" hidden aria-live="polite"></button>
+  <button class="icon" id="thm" type="button" data-act="toggletheme" aria-label="切换深色/浅色"><svg class="i-sun" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg><svg class="i-moon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
   <button class="icon" type="button" data-act="settings" aria-label="设置"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
     <path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg></button>
 </header>

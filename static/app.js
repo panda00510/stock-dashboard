@@ -52,6 +52,7 @@ function applyTheme() {
   const p = themePref(), t = p === 'auto' ? (MQL.matches ? 'light' : 'dark') : p, root = document.documentElement;
   const was = root.dataset.theme; root.dataset.theme = t;
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', cv('--bg'));
+  const tb = $('#thm'); if (tb) tb.setAttribute('aria-label', t === 'light' ? '切换到深色' : '切换到浅色');
   if (was !== t) retheme();
 }
 MQL.addEventListener?.('change', applyTheme);
@@ -74,6 +75,9 @@ const ICON = {
   chart: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M7 4v16M17 4v16"/><rect x="5" y="8" width="4" height="7" rx="1"/><rect x="15" y="6" width="4" height="9" rx="1"/></svg>',
   share: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7a1 1 0 0 0-1-1h-1"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+  search: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  grid: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>',
+  list: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
 };
 const sk = (w, h, r = 8) => `<i class="sk" style="width:${w};height:${h}px;border-radius:${r}px"></i>`;
 const WAKE = '<p class="wake">服务器刚醒来，正在取数据，请稍等…</p>';
@@ -411,12 +415,12 @@ function home() {
   shell('home', `
     <section class="box mkt" id="mkt" aria-label="今日市场"></section>
     <nav class="heat" id="heat" aria-label="板块热力图：各板块今天平均涨跌"></nav><p class="hnote">颜色越深，涨跌越多 · 每个板块取市值前 20 平均 · 点色块看板块</p>
-    <form class="search" data-form="add"><input name="q" placeholder="输入代码加入自选，如 TSLA" autocomplete="off" autocapitalize="characters" enterkeyhint="go" aria-label="股票代码">
+    <form class="search" data-form="add"><label class="sbox">${ICON.search}<input name="q" placeholder="输入代码加入自选，如 TSLA" autocomplete="off" autocapitalize="characters" enterkeyhint="go" aria-label="股票代码"></label>
       <button class="primary">加入</button></form>
     <div class="strip" id="strip"></div>
     <div class="bar"><div class="scroll" role="group" aria-label="分组筛选">${['全部', ...GROUPS].map(g => { const n = counts(g);
       return `<button class="chip ${ui.group === g ? 'on' : ''} ${n ? '' : 'zero'}" data-act="group" data-v="${g}" aria-pressed="${ui.group === g}">${g}${n ? `<span>${n}</span>` : ''}</button>`; }).join('')}</div>
-      <div class="seg2" role="group" aria-label="显示方式"><button data-act="view" data-v="card" class="${ui.view === 'card' ? 'on' : ''}" aria-pressed="${ui.view === 'card'}">卡片</button><button data-act="view" data-v="table" class="${ui.view === 'table' ? 'on' : ''}" aria-pressed="${ui.view === 'table'}">表格</button></div></div>
+      <div class="seg2" role="group" aria-label="显示方式"><button data-act="view" data-v="card" class="${ui.view === 'card' ? 'on' : ''}" aria-pressed="${ui.view === 'card'}">${ICON.grid}卡片</button><button data-act="view" data-v="table" class="${ui.view === 'table' ? 'on' : ''}" aria-pressed="${ui.view === 'table'}">${ICON.list}表格</button></div></div>
     <div id="list"></div>`);
   drawHome('loading'); // Q 里有缓存就直接画卡片，缺的才骨架
   if (SECT) fillSec(); // 排在自选详情预取之后
@@ -430,8 +434,8 @@ function drawHome(st) {
   setHtml($('#strip'), MARKET.map(s => {
     const q = Q[s];
     if (!q) return st === 'loading' ? sk('100%', 72, 16) : `<div class="box mk"><div class="s">${s === '^VIX' ? 'VIX 恐慌' : s}</div><div class="na">暂无</div></div>`;
-    return `<div class="box mk" data-go="#/s/${enc(s)}" role="link" tabindex="0"><div class="s">${s === '^VIX' ? 'VIX 恐慌指数' : s}</div>
-      <div class="p mono">${f2(q.price)}</div>${ok(q.pct) ? `<div class="c mono ${cls(q.pct)}">${sp(q.pct)}</div>` : ''}</div>`;
+    return `<div class="box mk ${cls(q.pct)}" data-go="#/s/${enc(s)}" role="link" tabindex="0"><div class="s">${s === '^VIX' ? 'VIX 恐慌指数' : s}</div>
+      <div class="p mono">${f2(q.price)}</div>${ok(q.pct) ? `<div class="c mono ${cls(q.pct)}"><i aria-hidden="true">${arrow(q.pct)}</i>${sp(q.pct)}</div>` : ''}</div>`;
   }).join(''));
   const L = h => setHtml($('#list'), h);
   if (!ME.watchlist.length) {
@@ -1449,8 +1453,8 @@ function drawSectors(st) {
   setHtml(el, `${sum}
     <div class="bar"><div class="mute" style="flex:1;font-size:13px">点任意一行看详情</div>
       <div class="seg2" role="group" aria-label="排序"><button data-act="ssort" data-v="mc" class="${ui.ssort !== 'pct' ? 'on' : ''}" aria-pressed="${ui.ssort !== 'pct'}">按市值</button><button data-act="ssort" data-v="pct" class="${ui.ssort === 'pct' ? 'on' : ''}" aria-pressed="${ui.ssort === 'pct'}">按涨跌</button></div></div>
-    <div class="rows">${rows.map(r => `<div class="box row" data-go="#/s/${enc(r.s)}" role="link" tabindex="0" aria-label="${esc(r.s)} 详情">
-      <span class="rk mono">${r.rank}</span>
+    <div class="rows">${rows.map((r, i) => `<div class="box row" data-go="#/s/${enc(r.s)}" role="link" tabindex="0" aria-label="${esc(r.s)} 详情">
+      <span class="rk mono ${i < 3 ? 't' + (i + 1) : ''}">${ui.ssort === 'pct' ? i + 1 : r.rank}</span>
       <div class="ri"><b class="sym">${esc(r.s)}</b><div class="nm">${esc(r.n)}</div>${ok(r.mc) && r.mc > 0 ? `<div class="mcap">市值 ${mcap(r.mc)}美元</div>` : ''}</div>
       ${right(r)}</div>`).join('')}</div>
     <div class="note">名单按市值挑选，更新于 ${esc(SECT.updated)}（市值是当时的快照）。行情约 5 分钟更新一次，免费延迟数据。</div>`);
@@ -1482,6 +1486,11 @@ const ACT = {
       <button class="o" data-act="close">关闭</button>`, '设置');
   },
   color({ v }) { ME.color = v; closeSheet(); saveMe(); route(); },
+  toggletheme() { // 顶栏一键切换：在当前显示的主题基础上取反
+    try { localStorage.theme = isLight() ? 'dark' : 'light'; } catch {}
+    applyTheme();
+    toast(isLight() ? '已切换为浅色' : '已切换为深色');
+  },
   theme({ v }, btn) { // 立即生效，弹层不关，方便来回对比
     try { localStorage.theme = v; } catch {}
     applyTheme();
