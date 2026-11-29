@@ -171,5 +171,30 @@ assert not any(k == "quote" for k, _ in _calls), _calls[:5]
 assert any(k == "peek" for k, _ in _calls)
 print("secavg peek only ok")
 
+# 残缺结果只短缓存：先只给科技，再给全部，把缓存时间拨回 16 秒前，应重算齐
+import json as _json2
+_secs = _json2.loads((server.STATIC / "sectors.json").read_text())["sectors"]
+_tech = {x["s"] for x in next(s["list"] for s in _secs if s["k"] == "tech")}
+server._MEM.pop(("secavg",), None)
+_orig_peek2 = server.peek_quote
+
+def _pk_tech_only(t):
+    if t == "QQQ" or t in _tech:
+        return {"sym": t, "pct": 1.0, "date": "2026-11-27"}
+    return None
+
+server.peek_quote = _pk_tech_only
+d1 = server.secavg()
+assert d1 and len(d1.get("avgs") or {}) == 1 and "tech" in d1["avgs"]
+# 拨回时间，模拟 16 秒后预热已补齐
+ts, payload = server._MEM[("secavg",)]
+server._MEM[("secavg",)] = (ts - 16, payload)
+server.peek_quote = lambda t: {"sym": t, "pct": 1.0, "date": "2026-11-27"}
+d2 = server.secavg()
+server.peek_quote = _orig_peek2
+server._MEM.pop(("secavg",), None)
+assert d2 and len(d2.get("avgs") or {}) == len(_secs), d2
+print("secavg partial memo ok")
+
 httpd.shutdown()
 print("noindex ok")

@@ -373,7 +373,8 @@ def detail(t: str):
 
 def secavg():
     """11 个板块（前 20 名）的当日平均涨跌，一次请求给齐：首页热力图用，免得手机逐个板块拉 20 只报价。
-    只用本地已有缓存（peek_quote，不触发 yfinance）。过半成员有数才给数；缓存 5 分钟。
+    只用本地已有缓存（peek_quote，不触发 yfinance）。过半成员有数才给数。
+    11 个板块都齐时缓存 5 分钟；刚部署还没预热完时只缓存 15 秒，免得一份残缺结果卡满 5 分钟。
     后台预热负责刷新行情；保活探测请打 /api/health，不要打本接口。"""
     def go():
         secs = jload(STATIC / "sectors.json", {}).get("sectors", [])
@@ -385,8 +386,26 @@ def secavg():
                   if q and q.get("date") == day and q.get("pct") is not None]
             if day and len(ps) * 2 >= len(sec["list"]):
                 out[sec["k"]] = {"avg": round(sum(ps) / len(ps), 3), "n": len(ps)}
-        return {"date": day, "avgs": out} if day else None
-    return memo(("secavg",), 300, go)
+        return {"date": day, "avgs": out} if day else None, bool(day and secs and len(out) >= len(secs))
+
+    key = ("secavg",)
+    now = time.time()
+    with LOCK:
+        hit = _MEM.get(key)
+    if hit:
+        ts, payload = hit
+        # 兼容旧缓存形态（直接是 dict）
+        if isinstance(payload, tuple):
+            val, complete = payload
+        else:
+            val, complete = payload, bool(payload and payload.get("avgs"))
+        if now - ts < (300 if complete else 15):
+            return val
+    val, complete = go()
+    if val is not None:
+        with LOCK:
+            _MEM[key] = (time.time(), (val, complete))
+    return val
 
 
 NEWS_SKIP = re.compile(r"\b(buy|sell|should you|best stocks?|top stocks?|price target|undervalued|overvalued|upgrade|downgrade|forecast|predict)", re.I)
