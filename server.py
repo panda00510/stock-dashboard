@@ -130,16 +130,23 @@ def memo(key, ttl, fn):
 
 
 def series(t: str, r: str):
-    """简易走势图数据：1d=今日 5 分钟线（美东墙钟时间当 UTC 秒），5y=5 年日线。"""
+    """简易走势图数据：1d=最近一个交易日的 5 分钟线（美东墙钟时间当 UTC 秒，day=该日，prev=前一交易日收盘），
+    5y=5 年日线。拉 5 天再取最后一天：盘前/周末/休市时也能显示最近一个交易日。"""
     def go():
         if r == "1d":
-            raw = yf.Ticker(t).history(period="1d", interval="5m", auto_adjust=False)
+            raw = yf.Ticker(t).history(period="5d", interval="5m", auto_adjust=False)
             raw = raw.dropna(subset=["Close"])
             if raw.empty:
                 return None
             idx = raw.index.tz_convert("America/New_York").tz_localize(None) if raw.index.tz is not None else raw.index
+            day = idx[-1].normalize()
+            keep = idx.normalize() == day
+            raw, idx = raw[keep], idx[keep]
             ts = [int(x.replace(tzinfo=timezone.utc).timestamp()) for x in idx.to_pydatetime()]
-            return {"sym": t, "r": r, "t": ts, "c": [r2(x) for x in raw["Close"]]}
+            daily, _, _ = load(t)  # 昨收用日线收盘价（5 分钟线最后一根不一定等于官方收盘）
+            before = daily[daily.index < day] if not daily.empty else daily  # clean() 后日线索引已是无时区的日期
+            prev = r2(before["Close"].iloc[-1]) if not before.empty else None
+            return {"sym": t, "r": r, "day": f"{day:%Y-%m-%d}", "prev": prev, "t": ts, "c": [r2(x) for x in raw["Close"]]}
         raw = yf.Ticker(t).history(period="5y", interval="1d", auto_adjust=False)
         df = clean(raw) if len(raw) else raw
         if df.empty:

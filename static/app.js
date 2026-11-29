@@ -309,7 +309,7 @@ function heroHtml(d, F) {
   const i = d.c.length - 1, p = d.pct[i], c = cls(p);
   const v = [F.m1 != null && `近 1 个月${F.m1 >= 0 ? '涨' : '跌'}了 ${nf(Math.abs(F.m1), 1)}%`, F.pos != null && posWord(F.pos)].filter(Boolean);
   return `<div class="price mono">${f2(d.c[i])}<small>美元</small></div>
-    ${ok(p) ? `<div class="chgrow ${c}"><span aria-hidden="true">${arrow(p)}</span><span class="mono">${sg(d.chg[i])}</span><span class="chip2 mono">${sp(p)}</span><span class="when">较上一交易日</span></div>` : ''}
+    <div class="chgrow ${c}"${ok(p) ? '' : ' hidden'}><span aria-hidden="true">${arrow(p)}</span><span class="mono">${sg(d.chg[i])}</span><span class="chip2 mono">${sp(p)}</span><span class="when">较上一交易日</span></div>
     ${v.length ? `<div class="verdict">${v.join('，')}。</div>` : ''}
     <div class="sub">最新交易日 ${esc(d.d[i])}（美股日期）· 更新于 ${sgt(d.ts)} 新加坡时间 · 免费延迟数据${d.stale ? ' · <span class="dn">拉取失败，显示旧缓存</span>' : ''}</div>`;
 }
@@ -319,7 +319,7 @@ const skSum = `<div class="skl">${sk('45%', 18)}${sk('100%', 15)}${sk('92%', 15)
 const skMetrics = `<h3 class="sec">关键指标</h3><div class="mgrid">${sk('100%', 110, 16).replace('class="sk"', 'class="sk mc wide"')}${Array(4).fill(sk('100%', 104, 16)).join('')}</div>`;
 
 async function detail(sym, tab) {
-  const inW = ME.watchlist.some(w => w.sym === sym), s = esc(sym.replace('^', ''));
+  const inW = ME.watchlist.some(w => w.sym === sym), s = esc(sym.replace('^', '')), mkts = MKT.filter(([m]) => m !== sym);
   shell('', `<div class="dbar"><button class="icon" data-act="back" aria-label="返回">${ICON.back}</button>
       <div class="t"><b class="sym">${s}</b><div class="nm" id="dname"></div></div>
       <button class="star ${inW ? 'on' : ''}" data-act="star" data-sym="${esc(sym)}" aria-pressed="${inW}">${starLabel(inW)}</button></div>
@@ -327,9 +327,14 @@ async function detail(sym, tab) {
       <div id="hero" class="hero">${skHero}</div>
       <section class="box panel" aria-label="价格走势">
         <div class="srange" role="group" aria-label="时间范围">${SRNG.map(r => `<button data-act="srng" data-v="${r}" class="${ui.srng === r ? 'on' : ''}" aria-pressed="${ui.srng === r}">${r}</button>`).join('')}</div>
-        <div class="rhead" id="rhead">手指按住图表，可以看每个时间点的价格</div>
-        <div class="cwrap" id="cwrap"><div class="chart simple" id="schart"></div><i class="sk cover" id="csk"></i></div>
+        <div class="rhead" id="rhead">${HINT}</div>
+        <div class="cwrap" id="cwrap"><div class="chart simple" id="schart"></div><i class="sk cover" id="csk"></i>
+          <span class="hld" id="hiD" hidden></span><span class="hl" id="hiL" hidden></span><span class="hld" id="loD" hidden></span><span class="hl" id="loL" hidden></span>
+          <div class="ctip" id="ctip" hidden aria-hidden="true"></div>
+          <button class="sreset" id="sreset" data-act="sreset" hidden aria-label="重置缩放，显示整个区间">重置</button></div>
         <div class="rsum" id="rsum">${sk('55%', 20)}</div>
+        ${mkts.length ? `<div class="scmp"><button class="chip cmpb" id="scmpb" data-act="scmp" aria-pressed="false" aria-label="对比大盘"><i class="sw" aria-hidden="true"></i>对比大盘</button>
+          <div class="seg2" id="smkt" role="group" aria-label="选择大盘" hidden>${mkts.map(([m, nm], k) => `<button data-act="smkt" data-v="${m}" class="${k ? '' : 'on'}" aria-pressed="${!k}">${nm}</button>`).join('')}</div></div>` : ''}
         <div class="note" id="snote"></div>
       </section></div>
       <section class="sumcard" id="sum">${skSum}</section></div>
@@ -344,7 +349,7 @@ async function detail(sym, tab) {
         `<button data-act="tab" data-v="${k}" class="${tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <div id="tab"></div>
     </div>`);
-  const me = CUR = { sym, tab, cmp: defaultCmp(sym), autoPro: tab !== 'daily' || !!location.hash.split('/')[3] };
+  const me = CUR = { sym, tab, cmp: defaultCmp(sym), autoPro: tab !== 'daily' || !!location.hash.split('/')[3], cmpOn: false, mkt: mkts[0]?.[0] };
   const cached = cachedHist(sym);
   if (cached) paint(me, cached);
   if (!fresh(cached)) {
@@ -462,61 +467,330 @@ function drawMetrics() {
     ${loaded && !fundOk && I.quoteType !== 'ETF' && I.quoteType !== 'INDEX' ? '部分财务数据暂时取不到，上面先显示根据价格算出来的指标。' : ''}</div>` : '';
 }
 
-// ---------- 简易走势图（面积图）：一页只建一次图，切范围只换数据，不闪白 ----------
+// ---------- 简易走势图（面积图）：一页只建一次图和线，切范围/对比只 setData，不闪白 ----------
+// 交互：鼠标悬停 = 图表库自带十字线；触摸由 bindTouch 自己处理（单指按住或横划出十字线、竖划照常翻页、双指缩放平移、双击复原）
 const toTs = t => typeof t === 'number' ? t : Date.parse(t + 'T00:00:00Z') / 1000;
 const RLABEL = { '1天': '今天', '1月': '近 1 个月', '3月': '近 3 个月', '1年': '近 1 年', '5年': '近 5 年' };
+const LT = LC.LineType || { Simple: 0, Curved: 2 };
+const MKC = '#8da2c0'; // 大盘对比线：灰蓝，和涨跌色区分开
+const PRICE = { type: 'price', precision: 2, minMove: 0.01 };
+const PCT = { type: 'custom', minMove: 0.01, formatter: x => (x > 0 ? '+' : '') + x.toFixed(2) + '%' };
+const etHM = t => new Date(t * 1000).toISOString().slice(11, 16); // 1天的时间戳本身就是美东墙钟时间（服务端按 UTC 存）
+const isoD = t => new Date(t * 1000).toISOString().slice(0, 10);
+const etToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+const HOVER = matchMedia('(hover: hover) and (pointer: fine)').matches;
+const HINT = HOVER ? '鼠标移到图上看每个时间点的价格 · 按住 Ctrl/⌘ 滚轮缩放 · 双击复原' : '手指按住图表左右拖动看价格 · 双指缩放 · 双击复原';
+
+// 只保留有效点；Map(time→下标) 让十字线回调 O(1) 找点
+function pack(ts, cs) {
+  const t = [], p = [];
+  ts.forEach((x, i) => { if (ok(x) && ok(cs[i]) && (!t.length || x > t.at(-1))) { t.push(x); p.push(cs[i]); } });
+  return { t, p, idx: new Map(t.map((x, i) => [x, i])) };
+}
+function near(S, t) { // 查不到（空白占位、对比线独有的时间）就二分找最近的点
+  const i = S.idx.get(t); if (i != null) return i;
+  const a = S.t; let lo = 0, hi = a.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < t) lo = m + 1; else hi = m; }
+  return lo > 0 && t - a[lo - 1] < a[lo] - t ? lo - 1 : lo;
+}
+
+async function mainSeries(me, r) {
+  const d = me.d;
+  if (r === '1天') {
+    const s = await loadSeries(me.sym, '1d'), S = pack((s.t || []).map(toTs), s.c || []);
+    const day = s.day || (S.t.length ? isoD(S.t.at(-1)) : '');
+    let base = s.prev;
+    if (!ok(base)) { let i = d.d.length - 1; while (i >= 0 && !(d.d[i] < day && ok(d.c[i]))) i--; base = i >= 0 ? d.c[i] : S.p[0]; }
+    return { ...S, base, intraday: true, day };
+  }
+  if (r === '5年') {
+    const s = await loadSeries(me.sym, '5y'), S = pack((s.t || []).map(toTs), s.c || []);
+    return { ...S, base: S.p[0], short: S.t.length > 0 && S.t[0] > S.t.at(-1) - 4.9 * 365 * 86400 };
+  }
+  const a = Math.max(0, d.c.length - SDAYS[r]), S = pack(d.d.slice(a).map(toTs), d.c.slice(a));
+  return { ...S, base: S.p[0], short: d.c.length < SDAYS[r] };
+}
+// 大盘：按本股区间的起止时间截取，起点同一天（1天用大盘自己的昨收）
+async function mktSeries(m, r, S) {
+  let s;
+  if (r === '1天' || r === '5年') s = await loadSeries(m, r === '1天' ? '1d' : '5y');
+  else { const h = await loadHist(m); s = { t: h.d, c: h.c }; }
+  const ts = (s.t || []).map(toTs), t0 = S.t[0], t1 = S.t.at(-1), end = S.intraday ? t0 - t0 % 86400 + 86400 : t1 + 1;
+  const keep = ts.map((_, i) => i).filter(i => ts[i] >= t0 && ts[i] < end);
+  const M = pack(keep.map(i => ts[i]), keep.map(i => s.c[i]));
+  if (!M.t.length) throw new Error('无数据');
+  M.base = S.intraday && ok(s.prev) ? s.prev : M.p[0];
+  return M;
+}
+
 async function drawSimple() {
   const me = CUR; if (!me?.d || !$('#schart')) return;
-  const r = ui.srng, d = me.d, intraday = r === '1天', wrap = $('#cwrap');
-  let pts, base;
-  wrap.classList.add('loading');
-  try {
-    if (intraday || r === '5年') {
-      const s = await loadSeries(me.sym, intraday ? '1d' : '5y');
-      if (CUR !== me || ui.srng !== r) return;
-      pts = s.t.map((t, i) => ({ time: toTs(t), value: s.c[i] })).filter(p => ok(p.value));
-      const n = d.c.length, same = intraday && pts.length && d.d[n - 1] === new Date(pts.at(-1).time * 1000).toISOString().slice(0, 10);
-      base = same && n > 1 ? d.c[n - 2] : pts[0]?.value;
-    } else {
-      const n = d.c.length, a = Math.max(0, n - SDAYS[r]);
-      pts = d.d.slice(a).map((t, i) => ({ time: toTs(t), value: d.c[a + i] })).filter(p => ok(p.value));
-      base = pts[0]?.value;
-    }
-  } catch (e) {
-    if (CUR === me && ui.srng === r) { wrap.classList.remove('loading'); $('#rsum').innerHTML = `<span class="dn">${esc(e.message)}</span><button class="small" data-act="sretry">重试</button>`; }
+  const r = ui.srng, tok = me.stok = (me.stok || 0) + 1, wrap = $('#cwrap');
+  const live = () => CUR === me && tok === me.stok && ui.srng === r; // 快速连点只认最后一次
+  wrap.classList.add('loading'); // 旧图半透明 + 顶部细条，不清空成骨架
+  let S, M = null;
+  try { S = await mainSeries(me, r); } catch (e) {
+    if (live()) { wrap.classList.remove('loading'); $('#rsum').innerHTML = `<span class="dn">${esc(e.message)}</span><button class="small" data-act="sretry">重试</button>`; }
     return;
   }
-  wrap.classList.remove('loading');
-  if (!pts.length) { $('#rsum').innerHTML = '<span class="mute">这个时间段暂时没有数据</span>'; return; }
-  $('#csk')?.remove();
-  const [U, D] = colors(), last = pts.at(-1).value, col = last >= base ? U : D;
-  if (!me.schart) {
-    const c = me.schart = mkChart($('#schart'), {
-      layout: { background: { color: 'transparent' }, textColor: '#aab2c3', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 12, attributionLogo: false },
-      grid: { vertLines: { visible: false }, horzLines: { color: '#1a2030' } },
-      rightPriceScale: { borderVisible: false, minimumWidth: 56 },
-      handleScale: false, // 简易图固定显示整个区间，不缩放（竖向滑动仍交给页面，见 mkChart）
-    });
-    me.sser = c.addSeries(LC.AreaSeries, { lineWidth: 3, priceLineVisible: false, crosshairMarkerRadius: 5, priceFormat: { type: 'price', precision: 2, minMove: 0.01 } });
-    me.sline = me.sser.createPriceLine({ price: base, color: '#4b5466', lineStyle: LC.LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
-    const hint = $('#rhead').innerHTML;
-    c.subscribeCrosshairMove(p => {
-      const v = p.seriesData?.get(me.sser)?.value, el = $('#rhead');
-      if (!el) return;
-      if (p.time == null || v == null) return void (el.innerHTML = hint);
-      const x = (v / me.sv.base - 1) * 100, t = new Date(p.time * 1000).toISOString();
-      el.innerHTML = `<span>${me.sv.intraday ? t.slice(5, 16).replace('T', ' ') + '（美东）' : t.slice(0, 10)}</span><b>${f2(v)}</b><b class="${cls(x)}">${sp(x)}</b>`;
-    });
+  if (!live()) return;
+  if (me.cmpOn && S.t.length) {
+    try { M = await mktSeries(me.mkt, r, S); } catch {
+      if (!live()) return;
+      me.cmpOn = false; cmpBtn(me); toast('大盘数据暂时取不到，已关闭对比');
+    }
+    if (!live()) return;
   }
-  me.sv = { base, intraday };
-  me.sser.applyOptions({ lineColor: col, topColor: col + '55', bottomColor: col + '00' });
-  me.sser.setData(pts);
-  me.sline.applyOptions({ price: base });
-  me.schart.applyOptions({ timeScale: { timeVisible: intraday, secondsVisible: false } });
+  wrap.classList.remove('loading');
+  if (!S.t.length || !ok(S.base) || S.base <= 0) {
+    if (me.schart) { me.sser.setData([]); if (me.mser) { me.schart.removeSeries(me.mser); me.mser = null; } }
+    me.sv = null; hover(me, null); placeHL(me);
+    $('#rsum').innerHTML = `<span class="mute">${r === '1天' ? '暂时没有分时数据，可以先看 1月 的走势' : '这个时间段暂时没有数据'}</span>`;
+    $('#snote').textContent = '';
+    return;
+  }
+  $('#csk')?.remove();
+  renderSimple(me, S, M, r);
+}
+
+function sChart(me) {
+  if (me.schart) return me.schart;
+  const el = $('#schart'), mobile = !matchMedia('(min-width: 768px)').matches;
+  const c = me.schart = mkChart(el, {
+    layout: { background: { color: 'transparent' }, textColor: '#aab2c3', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: mobile ? 12 : 13, attributionLogo: false },
+    grid: { vertLines: { visible: false }, horzLines: { color: '#1a2030' } },
+    rightPriceScale: { borderVisible: false, minimumWidth: mobile ? 56 : 64, scaleMargins: { top: 0.16, bottom: 0.14 } }, // 上下留白给“最高/最低”标签
+    timeScale: { borderVisible: false, fixLeftEdge: true, fixRightEdge: true, lockVisibleTimeRangeOnResize: true, minBarSpacing: 0.1, // 5 年 ~1260 点也能整段放下
+      tickMarkFormatter: t => me.sv?.intraday ? etHM(t) : null },
+    crosshair: { mode: LC.CrosshairMode.Magnet, vertLine: { color: '#7d869a', width: 1, style: LC.LineStyle.Solid, labelVisible: false }, horzLine: { visible: false, labelVisible: false } },
+    // 图表库自己的手势只留鼠标拖动平移；滚轮/触摸都在 bindTouch 里处理，不拦页面滚动
+    handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: false, vertTouchDrag: false },
+    handleScale: { mouseWheel: false, pinch: false, axisPressedMouseMove: false, axisDoubleClickReset: false },
+    kineticScroll: { touch: false, mouse: false },
+  });
+  me.sser = c.addSeries(LC.AreaSeries, { lineWidth: 2.5, priceLineVisible: false, crosshairMarkerRadius: 5, crosshairMarkerBorderColor: '#0b0e14', crosshairMarkerBorderWidth: 2, priceFormat: PRICE });
+  me.sline = me.sser.createPriceLine({ price: 0, color: '#6b7488', lineStyle: LC.LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, axisLabelColor: '#3a4256', axisLabelTextColor: '#e5e8ef', title: '起点' });
+  me.mser = null;
+  c.subscribeCrosshairMove(p => { // 鼠标；触摸时由 bindTouch 驱动，这里忽略
+    if (me.touch) return;
+    if (!p.point || p.time == null || !me.sv) return hover(me, null);
+    hover(me, near(me.sv, p.time), p.point.x, p.point.y, false);
+  });
+  c.timeScale().subscribeVisibleLogicalRangeChange(r => { syncZoom(me, r); placeHL(me); });
+  c.timeScale().subscribeSizeChange(() => placeHL(me)); // 旋转/窗口变化
+  bindTouch(me, el);
+  return c;
+}
+
+function renderSimple(me, S, M, r) {
+  const c = sChart(me), [U, D] = colors(), last = S.p.at(-1), col = last >= S.base ? U : D;
+  S.v = M ? S.p.map(x => (x / S.base - 1) * 100) : S.p; // 对比时换成相对起点的 %
+  const data = S.t.map((t, i) => ({ time: t, value: S.v[i] }));
+  if (S.intraday) { // 空白占位把横轴铺满 9:30–16:00（美东）
+    const d0 = S.t[0] - S.t[0] % 86400;
+    for (let t = d0 + 34200; t <= d0 + 57600; t += 300) if (!S.idx.has(t)) data.push({ time: t });
+    data.sort((a, b) => a.time - b.time);
+  }
+  S.n = data.length;
+  let hi = 0, lo = 0;
+  S.p.forEach((x, i) => { if (x > S.p[hi]) hi = i; if (x < S.p[lo]) lo = i; });
+  S.hiI = hi; S.loI = lo !== hi ? lo : null; S.M = M;
+  me.sv = S; me.hi = -1;
+  me.sser.applyOptions({ lineColor: col, topColor: col + '55', bottomColor: col + '00', lineType: S.t.length <= 100 ? LT.Curved : LT.Simple, priceFormat: M ? PCT : PRICE });
+  me.sser.setData(data);
+  me.sline.applyOptions({ price: M ? 0 : S.base, title: S.intraday ? '昨收' : '起点' });
+  if (M) {
+    M.v = M.p.map(x => (x / M.base - 1) * 100);
+    me.mser ??= c.addSeries(LC.LineSeries, { color: MKC, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4, crosshairMarkerBorderColor: '#0b0e14', priceFormat: PCT });
+    me.mser.setData(M.t.map((t, i) => ({ time: t, value: M.v[i] })));
+  } else if (me.mser) { c.removeSeries(me.mser); me.mser = null; }
+  c.applyOptions({ timeScale: { timeVisible: !!S.intraday, secondsVisible: false } });
+  reset(me);
+  placeHL(me);
+
+  const mn = M ? MKT.find(x => x[0] === me.mkt)?.[1] || me.mkt : '', bl = S.intraday ? '昨收' : '起点';
+  const tip = $('#ctip'), rows = M ? [['我的股票', col], [mn, MKC]] : [null];
+  tip.innerHTML = `<div class="d"></div>${rows.map(x => `<div class="r">${x ? `<i style="background:${x[1]}"></i><span class="n">${esc(x[0])}</span>` : ''}<b class="v"></b><b class="c"></b></div>`).join('')}`;
+  me.tipR = { d: tip.firstChild, r: [...tip.querySelectorAll('.r')].map(x => [x.querySelector('.v'), x.querySelector('.c')]) };
+
+  const chg = (last / S.base - 1) * 100, mk = M ? (M.p.at(-1) / M.base - 1) * 100 : null;
+  const lbl = S.intraday ? (S.day === etToday() ? '今天' : `最近交易日 ${S.day.slice(5)}`) : RLABEL[r];
+  $('#rsum').innerHTML = `<span>${lbl}</span><b class="${cls(chg)}">${arrow(chg)} ${sp(chg)}</b><span class="mute mono">（${bl} ${f2(S.base)} → 现价 ${f2(last)}）</span>`
+    + (M ? `<span class="mute">${esc(mn)} <b class="mk ${cls(mk)}">${sp(mk)}</b></span>` : '');
+  $('#rhead').innerHTML = M ? `<span class="slg"><i style="background:${col}"></i>我的股票 ${esc(me.sym.replace('^', ''))}</span><span class="slg"><i style="background:${MKC}"></i>${esc(mn)}</span>` : HINT;
+  const notes = [S.intraday ? '时间为美东时间，虚线是昨收（上一交易日收盘价）。' : '虚线是区间起点的价格。'];
+  if (S.intraday && S.day !== etToday()) notes.push(`现在不在交易时段，显示的是最近一个交易日（${S.day}）。`);
+  if (S.short) notes.push('上市时间较短，按已有数据显示。');
+  if (M) notes.push('对比时两条线都换算成“相对起点涨跌了百分之几”，方便看谁涨得多。');
+  $('#snote').textContent = notes.join('');
+}
+
+function reset(me) { // 复原：整段区间 + 价格轴自动缩放
+  if (!me.schart) return;
   me.schart.timeScale().fitContent();
-  const chg = (last / base - 1) * 100;
-  $('#rsum').innerHTML = `<span>${RLABEL[r]}</span><b class="${cls(chg)}">${arrow(chg)} ${sp(chg)}</b><span class="mute mono">${f2(base)} → ${f2(last)}</span>`;
-  $('#snote').textContent = intraday ? '时间为美东时间；虚线是上一交易日收盘价。' : '虚线是区间起点的价格。';
+  me.schart.priceScale('right').applyOptions({ autoScale: true });
+}
+function syncZoom(me, r) {
+  const z = !!(r && me.sv && r.to - r.from < (me.sv.n - 1) * 0.95), b = $('#sreset');
+  if (b && b.hidden === z) b.hidden = !z;
+}
+function zoomAt(me, x, f) { // f>1 放大；以 x 处为中心
+  const ts = me.schart.timeScale(), r = ts.getVisibleLogicalRange(); if (!r || !me.sv) return;
+  const W = ts.width() || 1, w0 = r.to - r.from, n = me.sv.n, w = Math.min(Math.max(w0 / f, Math.min(8, n)), n + 1);
+  const from = r.from + x / W * w0 - x / W * w;
+  ts.setVisibleLogicalRange({ from, to: from + w });
+}
+
+// 最高/最低：HTML 小标签，左右夹在图内，不会被裁掉
+function placeHL(me) {
+  if (me.hlraf) return;
+  me.hlraf = requestAnimationFrame(() => requestAnimationFrame(() => { // ponytail: 等两帧让图表库先算完自动缩放再读坐标；偶发错位就改成在 rAF 里循环直到坐标稳定
+    me.hlraf = 0;
+    if (CUR !== me || !$('#hiL')) return;
+    const S = me.sv, ts = me.schart?.timeScale(), W = ts?.width() || 0, H = me.schart?.paneSize().height || 0;
+    for (const [k, i, top] of [['hi', S?.hiI, true], ['lo', S?.loI, false]]) {
+      const L = $(`#${k}L`), Dt = $(`#${k}D`);
+      const x = i == null || !ts ? null : ts.timeToCoordinate(S.t[i]), y = x == null ? null : me.sser.priceToCoordinate(S.v[i]);
+      const show = x != null && y != null && x >= 0 && x <= W;
+      L.hidden = Dt.hidden = !show;
+      if (!show) continue;
+      L.textContent = `${top ? '最高' : '最低'} ${f2(S.p[i])}`;
+      const lw = L.offsetWidth, lh = L.offsetHeight, l = Math.max(2, Math.min(x - lw / 2, W - lw - 2));
+      const t = Math.max(0, Math.min(top ? y - lh - 6 : y + 6, H - lh));
+      L.style.transform = `translate(${l}px,${t}px)`;
+      Dt.style.transform = `translate(${x}px,${y}px)`;
+    }
+  }));
+}
+
+// 十字线：回调里只记下标，rAF 合并成每帧一次 DOM 更新（只改文本节点）
+function hover(me, i, x, y, touch) {
+  me.hv = i == null ? null : { i, x, y, touch };
+  if (!me.hraf) me.hraf = requestAnimationFrame(() => { me.hraf = 0; if (CUR === me) drawHover(me); });
+}
+function drawHover(me) {
+  const tip = $('#ctip'), wrap = $('#cwrap'), S = me.sv, h = me.hv; if (!tip) return;
+  if (!h || !S || h.i >= S.t.length) {
+    if (!tip.hidden) { tip.hidden = true; wrap.classList.remove('hov'); }
+    me.hi = -1; heroBack(me); return;
+  }
+  if (h.i !== me.hi) {
+    const i = me.hi = h.i, R = me.tipR, t = S.t[i], px = S.p[i], pct = (px / S.base - 1) * 100;
+    R.d.textContent = S.intraday ? `${etHM(t)}（美东）` : isoD(t);
+    R.r[0][0].textContent = f2(px); R.r[0][1].textContent = sp(pct); R.r[0][1].className = 'c ' + cls(pct);
+    if (S.M && R.r[1]) {
+      const M = S.M, j = near(M, t), q = (M.p[j] / M.base - 1) * 100;
+      R.r[1][0].textContent = f2(M.p[j]); R.r[1][1].textContent = sp(q); R.r[1][1].className = 'c ' + cls(q);
+    }
+    heroSet(me, px, px - S.base, pct, S.intraday ? `${etHM(t)} 美东 · 较昨收` : `${isoD(t)} · 较区间起点`);
+  }
+  if (tip.hidden) { tip.hidden = false; wrap.classList.add('hov'); }
+  // 左右翻转、夹在图内；触摸时离手指远一点并放在图顶部，不被手指挡住
+  const W = wrap.clientWidth, H = $('#schart').clientHeight, tw = tip.offsetWidth, th = tip.offsetHeight, g = h.touch ? 32 : 16;
+  let l = h.x + g; if (l + tw > W - 4) l = h.x - g - tw;
+  l = Math.max(4, Math.min(l, W - tw - 4));
+  const top = h.touch ? 4 : Math.max(4, Math.min(h.y - th - 12, H - th - 4));
+  tip.style.transform = `translate(${l}px,${top}px)`;
+}
+// 顶部大价格联动：只改已有文本节点；松手后用 heroHtml 原样恢复
+function heroSet(me, px, chg, pct, label) {
+  let R = me.hr;
+  if (!R || !R.row.isConnected) {
+    const h = $('#hero'), p = h?.querySelector('.price'), row = h?.querySelector('.chgrow');
+    if (!p?.firstChild || !row || row.children.length < 4) return;
+    R = me.hr = { price: p.firstChild, row, s: row.children };
+  }
+  me.heroOn = true;
+  R.price.nodeValue = f2(px);
+  R.row.hidden = false; R.row.className = 'chgrow ' + cls(pct);
+  R.s[0].textContent = arrow(pct); R.s[1].textContent = sg(chg); R.s[2].textContent = sp(pct); R.s[3].textContent = label;
+}
+function heroBack(me) {
+  if (!me.heroOn) return;
+  me.heroOn = false; me.hr = null;
+  if (me.d && $('#hero')) $('#hero').innerHTML = heroHtml(me.d, me.F);
+}
+
+// 触摸手势（touch-action:pan-y，见 CSS）：竖划先动 → 交给页面滚动；横划超过 8px 或按住 150ms → 十字线模式并阻止滚动；
+// 双指 → 缩放 + 平移；快速点两下 → 复原。事件在捕获阶段截下，不再交给图表库，避免它和页面滚动抢手势。
+function bindTouch(me, el) {
+  let T = null, tap = 0;
+  const dist = ts => Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY) || 1;
+  const track = x => {
+    const S = me.sv; if (!S?.t.length || !me.schart) return;
+    const ts = me.schart.timeScale(), t = ts.coordinateToTime(x);
+    let i;
+    if (t == null) { const l = ts.coordinateToLogical(x); i = l != null && l < 0 ? 0 : S.t.length - 1; } else i = near(S, t);
+    if (i !== me.hv?.i) {
+      me.schart.setCrosshairPosition(S.v[i], S.t[i], me.sser); // 竖线 + 圆点吸附到数据点
+      const now = performance.now(); // 每换一个点轻震一下（iOS 不支持，自动忽略），最快 60ms 一次
+      if (navigator.vibrate && navigator.userActivation?.hasBeenActive !== false && now - T.vib > 60) { T.vib = now; navigator.vibrate(5); }
+    }
+    hover(me, i, x, 0, true);
+  };
+  const begin = x => { T.mode = 'track'; me.touch = true; clearTimeout(T.timer); track(x); };
+  const finish = () => {
+    if (T) clearTimeout(T.timer);
+    if (T?.mode === 'track') { me.schart?.clearCrosshairPosition(); hover(me, null); }
+    me.touch = false;
+  };
+  el.addEventListener('touchstart', e => {
+    e.stopPropagation();
+    if (CUR !== me || !me.schart || !me.sv) return;
+    const ts = e.touches, left = el.getBoundingClientRect().left;
+    finish();
+    if (ts.length === 2) {
+      const sc = me.schart.timeScale(), r = sc.getVisibleLogicalRange(); if (!r) return void (T = null);
+      const W = sc.width() || 1, m = (ts[0].clientX + ts[1].clientX) / 2 - left;
+      T = { mode: 'pinch', left, r, W, d0: dist(ts), L0: r.from + m / W * (r.to - r.from) };
+      return;
+    }
+    if (ts.length > 2) return void (T = { mode: 'none' });
+    const cur = T = { mode: 'wait', left, x0: ts[0].clientX, y0: ts[0].clientY, at: e.timeStamp, vib: 0 };
+    cur.timer = setTimeout(() => T === cur && cur.mode === 'wait' && begin(cur.x0 - left), 150);
+  }, { capture: true, passive: true });
+  el.addEventListener('touchmove', e => {
+    e.stopPropagation();
+    if (!T || CUR !== me || !me.schart) return;
+    const ts = e.touches;
+    if (T.mode === 'pinch') {
+      if (ts.length < 2) return;
+      if (e.cancelable) e.preventDefault();
+      const w0 = T.r.to - T.r.from, n = me.sv?.n || w0, w = Math.min(Math.max(w0 * T.d0 / dist(ts), Math.min(8, n)), n + 1);
+      const from = T.L0 - ((ts[0].clientX + ts[1].clientX) / 2 - T.left) / T.W * w; // 两指中点下的那根 K 线跟着手指走 = 平移
+      me.schart.timeScale().setVisibleLogicalRange({ from, to: from + w });
+      return;
+    }
+    const t = ts[0], dx = t.clientX - T.x0, dy = t.clientY - T.y0;
+    if (T.mode === 'wait') {
+      if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) { T.mode = 'scroll'; clearTimeout(T.timer); return; }
+      if (Math.abs(dx) > 8) begin(t.clientX - T.left);
+    } else if (T.mode === 'track') track(t.clientX - T.left);
+    if (T.mode === 'track' && e.cancelable) e.preventDefault();
+  }, { capture: true, passive: false });
+  const up = e => {
+    e.stopPropagation();
+    if (!T) return;
+    if (e.touches.length) { if (T.mode === 'pinch') T.mode = 'none'; return; } // 双指松开一指：这次手势到此为止
+    const isTap = T.mode === 'wait' && e.timeStamp - T.at < 300;
+    if (T.mode !== 'scroll' && e.cancelable) e.preventDefault(); // 阻止随后的模拟鼠标事件，否则十字线会留在图上
+    finish(); T = null;
+    if (isTap && e.type === 'touchend') { if (e.timeStamp - tap < 350) { tap = 0; reset(me); } else tap = e.timeStamp; }
+  };
+  el.addEventListener('touchend', up, { capture: true, passive: false });
+  el.addEventListener('touchcancel', up, { capture: true, passive: false });
+  el.addEventListener('wheel', e => { // 普通滚轮留给页面；按住 Ctrl/⌘（或触控板双指捏合）才缩放
+    if (!(e.ctrlKey || e.metaKey) || !me.schart || !me.sv) return;
+    e.preventDefault();
+    zoomAt(me, e.clientX - el.getBoundingClientRect().left, Math.exp(-e.deltaY * 0.01));
+  }, { passive: false });
+  el.addEventListener('dblclick', () => reset(me));
+}
+function cmpBtn(me) {
+  const b = $('#scmpb'), g = $('#smkt'); if (!b || !g) return;
+  b.classList.toggle('on', me.cmpOn); b.setAttribute('aria-pressed', me.cmpOn);
+  g.hidden = !me.cmpOn;
+  g.querySelectorAll('button').forEach(x => { const y = x.dataset.v === me.mkt; x.classList.toggle('on', y); x.setAttribute('aria-pressed', y); });
 }
 
 function defaultCmp(sym) {
@@ -735,6 +1009,9 @@ const ACT = {
   close: closeSheet,
   retry: () => route(),
   sretry: () => drawSimple(),
+  sreset() { if (CUR?.schart) reset(CUR); },
+  scmp() { if (!CUR?.d || !CUR.mkt) return; CUR.cmpOn = !CUR.cmpOn; cmpBtn(CUR); drawSimple(); },
+  smkt({ v }) { if (!CUR?.d || CUR.mkt === v || !MKT.some(m => m[0] === v)) return; CUR.mkt = v; cmpBtn(CUR); drawSimple(); },
   back() { PREV != null ? history.back() : (location.hash = '#/'); },
   sample() { ME.watchlist = DEFAULT_WATCH.map(sym => ({ sym, group: '观察' })); saveMe(); home(); },
   group({ v }) { ui.group = v; saveUi(); home(); },

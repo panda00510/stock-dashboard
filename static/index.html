@@ -7,6 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ccircle cx='9' cy='9' r='6.5' fill='%2312151c'/%3E%3Ccircle cx='31' cy='9' r='6.5' fill='%2312151c'/%3E%3Ccircle cx='20' cy='21' r='15.5' fill='%23f4f6fa'/%3E%3Cellipse cx='13.2' cy='19.5' rx='4.2' ry='5.4' transform='rotate(20 13.2 19.5)' fill='%2312151c'/%3E%3Cellipse cx='26.8' cy='19.5' rx='4.2' ry='5.4' transform='rotate(-20 26.8 19.5)' fill='%2312151c'/%3E%3Cellipse cx='20' cy='25.5' rx='2.6' ry='1.9' fill='%2312151c'/%3E%3C/svg%3E">
 <title>Panda 看盘</title>
 <style>
 /* ===== 设计变量：间距 4/8/12/16/24；字号 页面标题 20(手机)/22(桌面)、卡片标题 16、正文 15、说明 13、最小 12 ===== */
@@ -19,6 +20,7 @@
   --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
   -webkit-tap-highlight-color:transparent}
@@ -210,19 +212,47 @@ tbody tr:hover td{background:var(--card2)}
 .rhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;min-height:24px;font-size:13px;color:var(--mute);margin:0 4px 4px}
 .rhead b{font-size:15px;font-family:var(--mono);color:var(--hi)}
 .rhead b.up{color:var(--up)}.rhead b.dn{color:var(--dn)}
-.cwrap{position:relative}
-.cwrap .chart{transition:opacity .2s}
+.cwrap{position:relative;overflow:hidden}
+.cwrap .chart{transition:opacity .25s}
 .cwrap.loading .chart{opacity:.45}
+.cwrap.loading:after{content:"";position:absolute;left:0;right:0;top:0;height:2px;z-index:4;background:linear-gradient(90deg,transparent,var(--accent2),transparent) no-repeat;background-size:40% 100%;animation:cbar 1s linear infinite}
+@keyframes cbar{from{background-position:-60% 0}to{background-position:160% 0}}
 .cwrap .cover{position:absolute;inset:0;border-radius:var(--r2)}
+/* 简易图：竖向滑动交给页面；横向/按住由 JS 判定成十字线 */
+#schart{touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.ctip{position:absolute;left:0;top:0;z-index:3;pointer-events:none;padding:8px 12px;border-radius:10px;background:rgba(16,20,30,.96);border:1px solid var(--line2);
+  box-shadow:0 6px 20px rgba(0,0,0,.45);color:var(--hi);font-size:14px;white-space:nowrap;display:grid;gap:2px}
+.ctip .d{font-size:14px;color:#c9cfdc}
+.ctip .r{display:flex;align-items:baseline;gap:8px;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.ctip .r i{align-self:center;width:10px;height:3px;border-radius:2px}
+.ctip .r .n{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:13px;color:#c9cfdc}
+.ctip .r .v{font-size:17px;color:var(--hi)}
+.ctip .r .c{font-size:14px;margin-left:auto}
+.ctip .c.up{color:var(--up)}.ctip .c.dn{color:var(--dn)}
+.hl{position:absolute;left:0;top:0;z-index:2;pointer-events:none;padding:0 4px;border-radius:4px;background:rgba(11,14,20,.78);color:var(--hi);font:12px/18px var(--mono);white-space:nowrap;transition:opacity .15s}
+.hld{position:absolute;left:0;top:0;z-index:2;pointer-events:none;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:50%;background:var(--hi);box-shadow:0 0 0 2px var(--bg);transition:opacity .15s}
+.cwrap.hov .hl,.cwrap.hov .hld{opacity:.2}
+.sreset{position:absolute;left:8px;top:8px;z-index:2;height:36px;padding:0 14px;border-radius:18px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font-size:13px;font-weight:600}
 .rsum{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:8px 4px 0;font-size:15px}
 .rsum b{font-size:18px;font-family:var(--mono)}
 .rsum .mute{font-size:13px}
+.rsum b.mk{font-size:15px}
+.slg{display:inline-flex;align-items:center;gap:4px;color:var(--text)}
+.slg i{width:14px;height:3px;border-radius:2px}
+.scmp{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 4px 0}
+.cmpb{display:inline-flex;align-items:center;gap:8px;color:var(--text)}
+.cmpb .sw{position:relative;width:30px;height:18px;border-radius:9px;background:var(--line2);transition:background .2s}
+.cmpb .sw:after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .2s}
+.cmpb.on{background:color-mix(in srgb,var(--accent) 18%,var(--card));border-color:var(--accent);color:var(--hi)}
+.cmpb.on .sw{background:var(--accent)}
+.cmpb.on .sw:after{transform:translateX(12px)}
 .chart{height:340px}
 @media(min-width:768px){.chart{height:460px}}
 .chart.sm{height:300px}
 @media(min-width:768px){.chart.sm{height:360px}}
 .chart.simple{height:260px}
 @media(min-width:768px){.chart.simple{height:380px}}
+@media(min-width:1024px){.chart.simple{height:440px}}
 
 /* 关键指标：手机 2 列小卡，52 周区间条占满一行 */
 .mgrid{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -287,7 +317,7 @@ tbody tr:hover td{background:var(--card2)}
 
 @media(prefers-reduced-motion:reduce){
   *,*:before,*:after{transition:none!important;scroll-behavior:auto!important}
-  .sk,.sheet,.sheet-bg{animation:none!important}
+  .sk,.sheet,.sheet-bg,.cwrap.loading:after{animation:none!important}
   .wake{animation-duration:.01ms}
 }
 </style>
