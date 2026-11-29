@@ -5,10 +5,8 @@
 # GitHub 的定时任务偶尔会延迟几分钟，所以间隔取 10 分钟留余量。
 name: keepwarm
 on:
-  # 暂时关闭定时触发：私有仓库的 Actions 目前启动不了（GitHub 提示账号付款失败/消费上限需要调整），
-  # 否则每 10 分钟失败一次并给 peng 发失败邮件。解决后（改公开仓库、或在 GitHub Billing 里处理）再打开：
-  # schedule:
-  #   - cron: "*/10 12-20 * * *"   # UTC 12:00–20:50 = 新加坡 20:00–04:50
+  schedule:
+    - cron: "*/10 * * * *"   # 公开仓库 Actions 免费，全天每 10 分钟保活（Render 免费 750 小时/月够一个服务 24/7）
   workflow_dispatch: {}
 permissions: {}
 jobs:
