@@ -345,6 +345,7 @@ class H(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         if not u.path.startswith("/api/"):
             return self.static(u.path)
+        LAST_HIT[0] = time.time()
         if not allow(self.ip()):
             return self.send(429, {"error": "请求太频繁，请稍后再试"}, headers=[("Retry-After", "60")])
         if u.path == "/api/quotes":
@@ -398,6 +399,34 @@ class H(BaseHTTPRequestHandler):
             sys.stderr.write(f"{self.log_date_time_string()} {fmt % args}\n")
 
 
+# ---------- 后台预热 ----------
+LAST_HIT = [0.0]  # 最近一次 /api/ 访问时间
+
+
+def warm_list():
+    """默认自选 + 大盘 + 11 个板块的前 20 名：这些是用户最常点开的，提前拉好放进缓存。"""
+    first = ["NVDA", "QQQ", "TSLA", "VOO", "AMD", "MU", "GOOGL", "AVGO", "MRVL", "^VIX"]
+    d = jload(STATIC / "sectors.json", {})
+    rest = [x["s"] for sec in d.get("sectors", []) for x in sec["list"]]
+    return list(dict.fromkeys(first + rest))
+
+
+def warmer():
+    """启动后立刻预热一轮；之后只要最近 15 分钟有人访问，就每 4 分钟把过期的行情刷新一遍（缓存 5 分钟，所以用户拿到的基本都是热的）。
+    4 线程、不抢请求线程池；只在 WARM=1 时启用（Render 上开，本地默认不开）。"""
+    first_round = True
+    pool = ThreadPoolExecutor(4)
+    while True:
+        if first_round or time.time() - LAST_HIT[0] < 900:
+            t0 = time.time()
+            list(pool.map(lambda t: load(t), warm_list()))
+            print(f"预热一轮完成：{len(warm_list())} 只，用时 {time.time() - t0:.0f}s")
+            first_round = False
+        time.sleep(240)
+
+
 if __name__ == "__main__":
     print(f"打开 http://localhost:{PORT}  （监听 {HOST}，Ctrl+C 停止）")
+    if os.environ.get("WARM", "1" if os.environ.get("RENDER") else "0") == "1":
+        threading.Thread(target=warmer, daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()
