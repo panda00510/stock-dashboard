@@ -260,7 +260,7 @@ svg{flex:none}
 .tabbar a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:999px;font-size:11.5px;font-weight:600;letter-spacing:.02em;color:var(--mute)}
 .tabbar a.on{background:var(--accent-soft);color:var(--hi)}
 .tabbar a.on svg{color:var(--accent2);transform:translateY(-1px)}
-main{max-width:1280px;margin:0 auto;padding:14px 14px calc(var(--tab) + 40px + var(--safe-b))}
+main{max-width:1280px;margin:0 auto;padding:14px 14px calc(var(--tab) + 40px + var(--safe-b));overflow-x:clip;min-width:0}
 main.enter{animation:pageIn .28s var(--ease)}
 @keyframes pageIn{from{opacity:.25;transform:translateY(8px)}}
 @media(min-width:768px){
@@ -361,7 +361,7 @@ main.enter{animation:pageIn .28s var(--ease)}
 .mkt .h{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;color:var(--mute)}
 .mkt .h b{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:700;color:var(--accent2);letter-spacing:.02em}
 .mkt .h b:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ember);box-shadow:0 0 0 4px var(--ember-soft)}
-.mkt .line{margin:10px 0 14px;font-size:19px;font-weight:700;line-height:1.48;letter-spacing:-.015em;color:var(--hi)}
+.mkt .line{margin:10px 0 14px;font-size:19px;font-weight:700;line-height:1.48;letter-spacing:-.015em;color:var(--hi);text-wrap:pretty}
 @media(min-width:768px){.mkt .line{font-size:21px}}
 .mtags{display:flex;flex-wrap:wrap;gap:8px}
 .mtags .badge{font-family:var(--sans);font-weight:500;padding:4px 11px}.mtags .badge b{font-weight:700}
@@ -386,7 +386,7 @@ main.enter{animation:pageIn .28s var(--ease)}
 .heatcard .hh b{font-size:15px;font-weight:700;color:var(--hi)}
 .heatcard .hh span{font-size:12px;color:var(--mute)}
 .heat{position:relative;display:block;aspect-ratio:1/.76;min-height:220px;max-height:360px;border-radius:14px;overflow:hidden;background:var(--card2);min-width:0}
-@media(min-width:960px){.heat{flex:1;aspect-ratio:auto;width:100%;min-height:280px;height:320px;max-height:360px}}
+@media(min-width:960px){.heat{flex:1;aspect-ratio:auto;width:100%;min-height:320px;height:380px;max-height:400px}}
 .heat a{
   position:absolute;display:flex;flex-direction:column;justify-content:flex-end;
   min-height:0;padding:10px 11px;border:2px solid var(--card);background-clip:padding-box;
@@ -398,7 +398,7 @@ main.enter{animation:pageIn .28s var(--ease)}
 .heat a span{font-size:13px;font-weight:650;opacity:.94}
 .heat a[data-s=l] b{font-size:16px}.heat a[data-s=l] span{font-size:22px;font-weight:750;letter-spacing:-.03em}
 .heat a[data-s=m] b{font-size:14px}.heat a[data-s=m] span{font-size:15.5px;font-weight:700}
-.heat a[data-s=s]{padding:6px 7px}.heat a[data-s=s] b{font-size:12px}.heat a[data-s=s] span{font-size:12px}
+.heat a[data-s=s]{padding:4px 6px;justify-content:flex-end;gap:0}.heat a[data-s=s] b{font-size:11px}.heat a[data-s=s] span{font-size:11px;opacity:.95}
 .heat a.na{--c:transparent;--m:0%;background:var(--card2);color:var(--mute)}
 .heat .u1{--c:var(--up);--m:26%}.heat .u2{--c:var(--up);--m:46%}.heat .u3{--c:var(--up);--m:66%}
 .heat .d1{--c:var(--dn);--m:26%}.heat .d2{--c:var(--dn);--m:46%}.heat .d3{--c:var(--dn);--m:66%}
@@ -411,6 +411,8 @@ main.enter{animation:pageIn .28s var(--ease)}
 
 /* 首页下方：交易时段、小知识、涨跌榜、七巨头、新闻 */
 .hmore{display:grid;gap:12px;margin:-6px 0 0;min-width:0}
+.hmore > *{min-width:0}
+.movers .cols,.mv,.mv .nm{min-width:0}
 @media(min-width:960px){
   .hmore{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:16px;align-items:start}
   .hmore .news{grid-column:1/-1}
