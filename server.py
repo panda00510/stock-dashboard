@@ -1,9 +1,10 @@
 """美股看盘后端：python server.py  →  http://localhost:8501
 标准库 http.server + yfinance；前端是 static/ 下的静态文件。只看数据，不接券商。
 无登录、不存任何用户数据（自选/分组/颜色在访客浏览器 localStorage）。
-公开接口只有 GET /api/quotes、/api/history、/api/series、/api/info：代码白名单正则、每 IP 限流、缓存 5 分钟，只拉 yfinance。
+公开接口只有 GET /api/quotes、/api/history、/api/series、/api/info、/api/detail（详情页一次拿齐）：代码白名单正则、每 IP 限流、缓存 5 分钟，只拉 yfinance。
 """
 import functools
+import gzip
 import json
 import math
 import mimetypes
@@ -52,8 +53,19 @@ def jsave(p: Path, obj):
 
 
 # ---------- 行情 ----------
+_TLOCKS = {}
+
+
 def load(t: str):
-    """返回 (日线, 缓存时间, 是否过期)。5 分钟内读本地；拉失败退回旧缓存。"""
+    """返回 (日线, 缓存时间, 是否过期)。5 分钟内读本地；拉失败退回旧缓存。
+    每只股票一把锁：quote()/history() 并发拉同一只未缓存的股票时，先到的拉 yfinance，后到的等它写完直接读缓存。"""
+    with LOCK:
+        lk = _TLOCKS.setdefault(t, threading.Lock())  # ponytail: 锁永不回收，代码有白名单，数量有限
+    with lk:
+        return _load(t)
+
+
+def _load(t: str):
     CACHE.mkdir(parents=True, exist_ok=True)
     f = CACHE / f"{t}.parquet"
     if f.exists() and time.time() - f.stat().st_mtime < TTL:
@@ -233,6 +245,20 @@ def history(t: str):
     }
 
 
+def detail(t: str):
+    """详情页一次拿齐：quote/info/hist 和大盘（QQQ、VOO，排除自己）的 quote 并行取，单项失败为 null。
+    至少有 quote 或 hist 才算成功。"""
+    def get(f):
+        try:
+            return f.result()
+        except Exception:
+            return None
+    fs = {k: POOL.submit(fn, t) for k, fn in (("quote", quote), ("info", fundamentals), ("hist", history))}
+    mk = [POOL.submit(quote, m) for m in ("QQQ", "VOO") if m != t]
+    out = {"sym": t, **{k: get(f) for k, f in fs.items()}, "mkt": [x for x in map(get, mk) if x]}
+    return out if out["quote"] or out["hist"] else None
+
+
 # ---------- 限流 ----------
 RATE = 60                       # 每 IP 每分钟最多 60 次 /api/ 请求
 _win, _hits = 0, {}
@@ -251,10 +277,37 @@ def allow(ip: str, now=None) -> bool:
 
 
 # ---------- HTTP ----------
+GZ_EXT = {".html", ".js", ".css", ".json", ".svg", ".txt"}
+_STATIC = {}  # 路径 → ((mtime_ns, size), 原文, gzip 后或 None, ETag)
+
+
+def static_file(f: Path):
+    """静态文件和它的 gzip 结果按 (路径, mtime, size) 缓存在内存，文件改了才重读重压。"""
+    st = f.stat()
+    sig = (st.st_mtime_ns, st.st_size)
+    hit = _STATIC.get(f)
+    if hit and hit[0] == sig:
+        return hit
+    raw = f.read_bytes()
+    gz = gzip.compress(raw, 9, mtime=0) if f.suffix in GZ_EXT and len(raw) > 1024 else None
+    hit = _STATIC[f] = (sig, raw, gz, f'W/"{sig[0]:x}-{sig[1]:x}"')
+    return hit
+
+
 class H(BaseHTTPRequestHandler):
-    def send(self, code, body, ctype="application/json; charset=utf-8", headers=(), cache="no-store"):
+    def gz_ok(self):
+        return "gzip" in self.headers.get("Accept-Encoding", "")
+
+    def send(self, code, body, ctype="application/json; charset=utf-8", headers=(), cache="no-store", gz=None):
+        """gz：静态文件预先压好的内容；JSON 超过 1KB 时现压（level 5）。"""
         if not isinstance(body, bytes):
             body = json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
+        headers = list(headers)
+        if gz is not None or ctype.startswith("application/json"):
+            headers.append(("Vary", "Accept-Encoding"))
+            if self.gz_ok() and (gz is not None or len(body) > 1024):
+                body = gz if gz is not None else gzip.compress(body, 5)
+                headers.append(("Content-Encoding", "gzip"))
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -300,23 +353,37 @@ class H(BaseHTTPRequestHandler):
             s = self.syms(q)
             d = fundamentals(s[0]) if s else None
             return self.send(200, d) if d else self.send(404, {"error": "找不到该代码的数据"})
+        if u.path == "/api/detail":
+            s = self.syms(q)
+            d = detail(s[0]) if s else None
+            return self.send(200, d) if d else self.send(404, {"error": "找不到该代码的数据"})
         self.send(404, {"error": "not found"})
 
     def static(self, path):
         f = (STATIC / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
         if not f.is_file() or STATIC.resolve() not in f.parents:
             return self.send(404, b"not found", "text/plain")
-        # no-cache + Last-Modified：每次都向服务器确认，没改动就回 304，lwc.js 等不用重下
-        mtime = int(f.stat().st_mtime)
-        try:
-            if int(parsedate_to_datetime(self.headers.get("If-Modified-Since", "")).timestamp()) >= mtime:
-                self.send_response(304)
-                self.end_headers()
-                return
-        except (TypeError, ValueError, AttributeError):
-            pass
-        self.send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream",
-                  headers=[("Last-Modified", formatdate(mtime, usegmt=True))], cache="no-cache")
+        # lwc.js（第三方库，基本不变）缓存一周；其余 no-cache + ETag/Last-Modified：每次确认，没改动回 304
+        sig, raw, gz, etag = static_file(f)
+        mtime = sig[0] // 10**9
+        cache = "public, max-age=604800" if f.name == "lwc.js" else "no-cache"
+        hdrs = [("ETag", etag), ("Last-Modified", formatdate(mtime, usegmt=True))]
+        inm = self.headers.get("If-None-Match")
+        fresh = False
+        if inm is not None:  # 有 If-None-Match 时以它为准（弱比较）
+            fresh = inm.strip() == "*" or etag.removeprefix("W/") in {x.strip().removeprefix("W/") for x in inm.split(",")}
+        else:
+            try:
+                fresh = int(parsedate_to_datetime(self.headers.get("If-Modified-Since", "")).timestamp()) >= mtime
+            except (TypeError, ValueError, AttributeError):
+                pass
+        if fresh:
+            self.send_response(304)
+            for k, v in hdrs + [("Cache-Control", cache)] + ([("Vary", "Accept-Encoding")] if gz is not None else []):
+                self.send_header(k, v)
+            self.end_headers()
+            return
+        self.send(200, raw, mimetypes.guess_type(f.name)[0] or "application/octet-stream", headers=hdrs, cache=cache, gz=gz)
 
     def log_message(self, fmt, *args):
         if "/api/" in self.path and not self.path.startswith("/api/quotes"):

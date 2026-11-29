@@ -1,0 +1,21 @@
+# 保活：Render 免费实例闲置 ~15 分钟会休眠，冷启动要几十秒。
+# 每 10 分钟请求一次 /api/quotes，让美股交易时段（新加坡时间 20:00–05:00）实例保持热。
+# 私有仓库每月只有 2000 免费 Actions 分钟，每次运行按 1 分钟计：
+#   54 次/天 × 30 天 ≈ 1620 分钟，在额度内。要全天保活（约 4320 分钟/月）需要把仓库改公开或升级套餐。
+# GitHub 的定时任务偶尔会延迟几分钟，所以间隔取 10 分钟留余量。
+name: keepwarm
+on:
+  schedule:
+    - cron: "*/10 12-20 * * *"   # UTC 12:00–20:50 = 新加坡 20:00–04:50
+  workflow_dispatch: {}
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping site
+        run: |
+          curl -fsS --retry 3 --retry-delay 10 --retry-all-errors --max-time 90 \
+            -o /dev/null -w "status=%{http_code} time=%{time_total}s\n" \
+            "https://stock.smartpanda.sg/api/quotes?s=SPY"

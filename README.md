@@ -10,7 +10,8 @@ Python 标准库 HTTP 服务 + yfinance（免费、延迟数据）+ 原生 JS + 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python server.py        # 打开 http://localhost:8501
-.venv/bin/python test_calc.py     # 自检
+.venv/bin/python test_calc.py     # 指标自检
+.venv/bin/python test_server.py   # 后端自检（不联网）
 ```
 
 环境变量：`HOST`（默认 127.0.0.1）、`PORT`（默认 8501）、`TRUST_XFF=1`（在反向代理后面时按 X-Forwarded-For 限流）。
@@ -38,7 +39,17 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 ## 接口（公开、只读）
 
 `GET /api/quotes?s=A,B`、`/api/history?s=X`（2 年日线）、`/api/series?s=X&r=1d|5y`（简易图；1d 返回最近一个交易日的 5 分钟线，带 `day` 和 `prev` 昨收）、`/api/info?s=X`（基本面，缓存 6 小时）。
+`/api/detail?s=X`：详情页一次拿齐 `{sym, quote, info, hist, mkt}`（服务端线程池并行取；单项失败为 `null`；`mkt` 是 QQQ/VOO 的报价，排除 X 自己；quote 和 hist 都没有时 404），算 1 次请求。
 代码白名单 `^\^?[A-Z0-9][A-Z0-9.\-=]{0,11}$`，一次最多 60 只；每 IP 每分钟 60 次（超出 429）；行情缓存 5 分钟，所有访客共用。
+
+## 性能策略（打开一只新股票要快）
+
+- **一次请求**：详情页优先请求 `/api/detail`，拿到后拆进报价/历史/基本面缓存；接口不可用（404 等）时退回 `/api/history` + `/api/info` + `/api/quotes` 三个并行请求。服务端同一只股票加锁，quote 和 history 并发时只拉一次 yfinance。
+- **先出顶部**：从列表点进来时已有报价，立刻显示名称、大价格、涨跌，其余区域骨架，历史到了再补结论、图表、指标。
+- **预取**：手指按住卡片/行不动 80ms、或鼠标停留 80ms，就提前请求 `/api/detail`（滑动列表不触发；同一只 30 秒内不重复；最多同时 2 只）。详情首图画完后，空闲时低优先预取“1天”分时；“5年”只在点到时请求。
+- **浏览器缓存**：详情结果存 localStorage（`d:代码`，日线只留 260 天，最多 8 只，LRU 淘汰，单条超过 400KB 不存，配额满就淘汰旧的或放弃）。90 秒内直接用不请求；90 秒～6 小时先画缓存再后台刷新，刷新回来静默更新、不重置缩放。
+- **专业图表懒加载**：K 线/均线/成交量/日线表/指标/对比只在第一次展开“专业图表”时计算和建图。
+- **传输**：JSON（>1KB）和静态文本文件在浏览器支持时 gzip（静态文件的压缩结果按修改时间缓存在内存）。`/api/*` 一律 `no-store`；`lwc.js` 缓存一周；`index.html`/`app.js`/`sectors.json` 用 `no-cache` + ETag/Last-Modified，没改动回 304。`index.html` 预加载 `lwc.js`、`app.js`，脚本 `defer`。
 
 ## 数据说明
 

@@ -70,10 +70,10 @@ const errBox = e => `<div class="err" role="alert">${ICON.cloud}<p>${esc(e?.mess
 
 // ---------- 数据 ----------
 // 冷启动的免费实例可能要几十秒：每个请求 25 秒超时，网络错误/超时/5xx 自动重试一次
-async function api(path, tries = 2) {
+async function api(path, tries = 2, priority) {
   for (let k = 1; ; k++) {
     let r;
-    try { r = await fetch(path, { signal: AbortSignal.timeout?.(25e3) }); }
+    try { r = await fetch(path, { signal: AbortSignal.timeout?.(25e3), priority }); }
     catch (e) {
       if (k < tries) continue;
       throw new Error(e?.name === 'TimeoutError' ? '服务器可能刚醒来，等了很久还没取到数据，请稍后再试。' : '网络连接失败，请检查网络后重试。');
@@ -81,7 +81,7 @@ async function api(path, tries = 2) {
     const j = await r.json().catch(() => ({}));
     if (r.ok) return j;
     if (r.status >= 500 && k < tries) continue;
-    throw new Error(j.error || (r.status >= 500 ? '服务器暂时出错，请稍后重试。' : `请求失败（${r.status}）`));
+    throw Object.assign(new Error(j.error || (r.status >= 500 ? '服务器暂时出错，请稍后重试。' : `请求失败（${r.status}）`)), { status: r.status });
   }
 }
 const fresh = x => x && Date.now() - x._t < 300e3; // 前端也缓存 5 分钟
@@ -95,10 +95,9 @@ async function loadQuotes(syms, force) {
 }
 // 详情页历史：只把最近 260 个交易日存进 localStorage（够一句话看懂、1 年内的图和专业图表），最多 6 只
 const HK = ['d', 'o', 'h', 'l', 'c', 'v', 'chg', 'pct', 'amp', 'amt', 'ma5', 'ma20', 'ma50', 'rsi', 'dif', 'dea', 'macd'];
+const trimH = d => { const t = { ...d }, n = Math.max(0, d.d.length - 260); for (const k of HK) t[k] = d[k]?.slice(n) ?? []; return t; };
 function saveHC(d) {
-  const t = { ...d }, n = Math.max(0, d.d.length - 260);
-  for (const k of HK) t[k] = d[k]?.slice(n) ?? [];
-  const hc = LS.get('hc', {}); delete hc[d.sym]; hc[d.sym] = t;
+  const t = trimH(d), hc = LS.get('hc', {}); delete hc[d.sym]; hc[d.sym] = t;
   const ks = Object.keys(hc); ks.slice(0, Math.max(0, ks.length - 6)).forEach(k => delete hc[k]);
   if (!LS.set('hc', hc)) LS.set('hc', { [d.sym]: t });
 }
@@ -107,6 +106,61 @@ async function loadHist(s, force) {
   if (force || !fresh(H[s])) { H[s] = { ...await api('/api/history?s=' + enc(s)), _t: Date.now() }; saveHC(H[s]); }
   return H[s];
 }
+// /api/detail：一次拿齐 quote/info/hist/大盘，拆进 Q/H/INFO。同一只请求中只发一次（DP 去重）。
+// 结果存 localStorage 键 d:代码（hist 只留 260 天），最多 8 只，LRU 顺序记在 dk；6 小时内可用于先画
+const DET = {}, DP = {}, DTTL = 6 * 3600e3, DFRESH = 90e3;
+function absorb(e) { // 只覆盖比自己旧的
+  const t = e._t, put = (o, k, v) => { if (v && !(o[k]?._t > t)) o[k] = { ...v, _t: t }; };
+  put(Q, e.sym, e.quote); (e.mkt || []).forEach(q => q?.sym && put(Q, q.sym, q));
+  put(H, e.sym, e.hist);
+  if (e.info) put(INFO, e.sym, e.info); else INFO[e.sym] ??= { sym: e.sym, partial: true, _t: t };
+}
+function detCache(sym) {
+  if (!DET[sym]) { const x = LS.get('d:' + sym, null); if (x?.sym === sym && Date.now() - x._t < DTTL) absorb(DET[sym] = x); }
+  const e = DET[sym]; return e && Date.now() - e._t < DTTL ? e : null;
+}
+function saveDet(e) {
+  try {
+    const s = JSON.stringify({ ...e, hist: e.hist && trimH(e.hist) });
+    if (s.length > 400e3) return;
+    const old = LS.get('dk', []), ks = (Array.isArray(old) ? old : []).filter(k => k !== e.sym); ks.push(e.sym);
+    for (;;) {
+      while (ks.length > 8) localStorage.removeItem('d:' + ks.shift());
+      try { localStorage['d:' + e.sym] = s; break; }
+      catch { if (ks.length < 2) { ks.pop(); break; } localStorage.removeItem('d:' + ks.shift()); } // 配额满：淘汰最旧的再试
+    }
+    localStorage.dk = JSON.stringify(ks);
+  } catch {} // 存储被禁用：静默忽略
+}
+function getDetail(sym) {
+  return DP[sym] ??= api('/api/detail?s=' + enc(sym)).then(j => {
+    const e = DET[sym] = { ...j, sym, _t: Date.now() };
+    absorb(e); LS.set('qc', Q); saveDet(e);
+    return e;
+  }).finally(() => delete DP[sym]);
+}
+// 预取：手指按住不动 80ms / 鼠标停留 80ms 就先拉 /api/detail；同一只 30 秒内不重复，最多同时 2 只
+const PF = {}; let pfN = 0, pfT = 0, pfAt = null;
+function prefetch(sym) {
+  if (!SYM.test(sym) || DP[sym] || pfN >= 2 || Date.now() - (PF[sym] || 0) < 30e3) return;
+  const c = detCache(sym); if (c && Date.now() - c._t < DFRESH) return;
+  PF[sym] = Date.now(); pfN++;
+  getDetail(sym).catch(() => {}).finally(() => pfN--);
+}
+const GOS = '[data-go^="#/s/"]';
+const goSym = el => { const m = el?.dataset.go.match(/^#\/s\/([^/]+)/); return m ? decodeURIComponent(m[1]).toUpperCase() : null; };
+function pfStart(el, x, y) {
+  const s = goSym(el); if (!s || pfAt?.s === s) return;
+  clearTimeout(pfT); pfAt = { s, x, y }; pfT = setTimeout(() => prefetch(s), 80);
+}
+const pfStop = () => { clearTimeout(pfT); pfAt = null; };
+document.addEventListener('touchstart', e => { pfStop(); const t = e.touches[0]; if (e.touches.length === 1) pfStart(e.target.closest?.(GOS), t.clientX, t.clientY); }, { passive: true });
+document.addEventListener('touchmove', e => { const t = e.touches[0]; if (pfAt && t && Math.hypot(t.clientX - pfAt.x, t.clientY - pfAt.y) > 10) pfStop(); }, { passive: true }); // 在滑列表
+document.addEventListener('touchend', () => { if (pfAt) { const s = pfAt.s; pfStop(); prefetch(s); } }, { passive: true });
+document.addEventListener('pointerover', e => { if (e.pointerType === 'mouse') pfStart(e.target.closest?.(GOS)); });
+document.addEventListener('pointerout', e => { if (e.pointerType === 'mouse' && pfAt && goSym(e.relatedTarget?.closest?.(GOS)) !== pfAt.s) pfStop(); });
+const idle = f => window.requestIdleCallback ? requestIdleCallback(f, { timeout: 2000 }) : setTimeout(f, 300);
+
 function saveMe() {
   ME = cleanMe(ME);
   if (!LS.set('me', ME)) toast('保存失败：浏览器存储已满或被禁用');
@@ -264,10 +318,11 @@ const SDAYS = { '1月': 21, '3月': 63, '1年': 252 };
 const SER = {}, INFO = {};
 const MKT = [['QQQ', '纳指(QQQ)'], ['VOO', '标普500(VOO)']];
 
-async function loadSeries(sym, r) {
+const SP = {};
+async function loadSeries(sym, r, priority) { // 同一份请求中只发一次（1天会在空闲时低优先预取）
   const k = sym + '|' + r;
-  if (!fresh(SER[k])) SER[k] = { ...await api(`/api/series?s=${enc(sym)}&r=${r}`), _t: Date.now() };
-  return SER[k];
+  if (fresh(SER[k])) return SER[k];
+  return SP[k] ??= api(`/api/series?s=${enc(sym)}&r=${r}`, 2, priority).then(j => SER[k] = { ...j, _t: Date.now() }).finally(() => delete SP[k]);
 }
 async function loadInfo(sym) { // 失败或只拿到部分（云端被 Yahoo 拦）时，1 分钟后再试
   const I = INFO[sym];
@@ -305,11 +360,12 @@ const arrow = x => x > 0 ? '▲' : x < 0 ? '▼' : '–';
 const money = x => x >= 1e12 ? nf(x / 1e12, 2) + ' 万亿美元' : x >= 1e8 ? nf(x / 1e8, 0) + ' 亿美元' : nf(x / 1e6, 0) + ' 百万美元';
 const posWord = p => p >= 85 ? '价格接近一年里的最高点' : p <= 15 ? '价格接近一年里的最低点' : p >= 60 ? '价格在一年区间的中上部' : p <= 40 ? '价格在一年区间的中下部' : '价格在一年区间的中间';
 
+const heroTop = (px, chg, p) => `<div class="price mono">${f2(px)}<small>美元</small></div>
+    <div class="chgrow ${cls(p)}"${ok(p) ? '' : ' hidden'}><span aria-hidden="true">${arrow(p)}</span><span class="mono">${sg(chg)}</span><span class="chip2 mono">${sp(p)}</span><span class="when">较上一交易日</span></div>`;
 function heroHtml(d, F) {
-  const i = d.c.length - 1, p = d.pct[i], c = cls(p);
+  const i = d.c.length - 1;
   const v = [F.m1 != null && `近 1 个月${F.m1 >= 0 ? '涨' : '跌'}了 ${nf(Math.abs(F.m1), 1)}%`, F.pos != null && posWord(F.pos)].filter(Boolean);
-  return `<div class="price mono">${f2(d.c[i])}<small>美元</small></div>
-    <div class="chgrow ${c}"${ok(p) ? '' : ' hidden'}><span aria-hidden="true">${arrow(p)}</span><span class="mono">${sg(d.chg[i])}</span><span class="chip2 mono">${sp(p)}</span><span class="when">较上一交易日</span></div>
+  return `${heroTop(d.c[i], d.chg[i], d.pct[i])}
     ${v.length ? `<div class="verdict">${v.join('，')}。</div>` : ''}
     <div class="sub">最新交易日 ${esc(d.d[i])}（美股日期）· 更新于 ${sgt(d.ts)} 新加坡时间 · 免费延迟数据${d.stale ? ' · <span class="dn">拉取失败，显示旧缓存</span>' : ''}</div>`;
 }
@@ -350,37 +406,51 @@ async function detail(sym, tab) {
       <div id="tab"></div>
     </div>`);
   const me = CUR = { sym, tab, cmp: defaultCmp(sym), autoPro: tab !== 'daily' || !!location.hash.split('/')[3], cmpOn: false, mkt: mkts[0]?.[0] };
-  const cached = cachedHist(sym);
+  const c = detCache(sym), cached = cachedHist(sym); // detCache 会把 localStorage 里的详情拆进 H/INFO/Q
   if (cached) paint(me, cached);
-  if (!fresh(cached)) {
-    if (cached) upd('stale');
-    try {
-      const d = await loadHist(sym, true);
-      if (CUR !== me) return;
-      const same = cached && cached.d.at(-1) === d.d.at(-1) && cached.c.at(-1) === d.c.at(-1);
-      paint(me, d, !same); // 数据没变就不重画图，静默换成新数据
-      upd('ok', d.ts);
-    } catch (e) {
-      if (CUR !== me) return;
-      if (!cached) { $('#hero').innerHTML = errBox(e); $('#rsum').innerHTML = ''; $('#sum').hidden = true; $('#metrics').innerHTML = ''; return; }
-      upd('fail');
+  else if (Q[sym]) quickHero(me, Q[sym]); // 列表里已有报价：先出名称/大价格/涨跌，其余骨架
+  if (cached && c && Date.now() - c._t < DFRESH) return upd('ok', cached.ts); // 90 秒内的详情直接用，不再请求
+  if (cached) upd('stale');
+  let d, err;
+  try {
+    const e = await getDetail(sym);
+    d = e.hist && H[sym];
+    if (!d) err = new Error('找不到该代码的日线数据');
+  } catch (e) {
+    err = e;
+    if (CUR === me && e.status && e.status !== 429) { // /api/detail 不可用（旧后端等）：退回分步请求，三项并行
+      const side = Promise.allSettled([loadInfo(sym), loadQuotes(MKT.map(m => m[0]).filter(s => s !== sym))]);
+      try { d = await loadHist(sym, true); err = null; } catch (e2) { err = e2; }
+      side.then(() => CUR === me && me.d && (drawSummary(), drawMetrics()));
     }
-  } else upd('ok', cached.ts);
-  Promise.allSettled([loadInfo(sym), loadQuotes(MKT.map(m => m[0]).filter(s => s !== sym))]).then(() => {
-    if (CUR !== me || !me.d) return;
-    drawSummary(); drawMetrics();
-  });
+  }
+  if (CUR !== me) return;
+  if (!d) {
+    if (!cached) { $('#hero').innerHTML = errBox(err); $('#rsum').innerHTML = ''; $('#sum').hidden = true; $('#metrics').innerHTML = ''; return; }
+    return upd('fail');
+  }
+  const same = cached && cached.d.at(-1) === d.d.at(-1) && cached.c.at(-1) === d.c.at(-1);
+  paint(me, d, !same, !!cached); // 数据没变就不重画图；变了也保留用户的缩放
+  upd('ok', d.ts);
+}
+function quickHero(me, q) {
+  $('#dname').textContent = q.name && q.name !== me.sym ? q.name : '';
+  $('#hero').innerHTML = `${heroTop(q.price, q.chg, q.pct)}<div class="skl" style="margin-top:8px">${sk('85%', 16)}${sk('60%', 12)}</div>`;
 }
 const starLabel = on => `${ICON.star(on)}${on ? '已自选' : '加自选'}`;
 
-function paint(me, d, chart = true) {
+function paint(me, d, chart = true, keep = false) {
   if (CUR !== me) return;
   me.d = d; me.F = calcFacts(d);
   $('#dname').textContent = d.name && d.name !== me.sym ? d.name : '';
   $('#hero').innerHTML = heroHtml(d, me.F);
   drawSummary(); drawMetrics();
   if (!chart) return;
-  drawSimple();
+  drawSimple(keep).then(() => { // 首图画完后空闲时低优先预取 1天分时，点“1天”更快
+    if (me.pre1d || CUR !== me) return;
+    me.pre1d = true;
+    idle(() => CUR === me && loadSeries(me.sym, '1d', 'low').catch(() => {}));
+  });
   if (me.autoPro) { me.autoPro = false; if ($('#pro').hidden) ACT.pro(); } // 链接里指定了专业页签就直接展开
   else if (!$('#pro').hidden) drawAll();
 }
@@ -523,7 +593,7 @@ async function mktSeries(m, r, S) {
   return M;
 }
 
-async function drawSimple() {
+async function drawSimple(keep) {
   const me = CUR; if (!me?.d || !$('#schart')) return;
   const r = ui.srng, tok = me.stok = (me.stok || 0) + 1, wrap = $('#cwrap');
   const live = () => CUR === me && tok === me.stok && ui.srng === r; // 快速连点只认最后一次
@@ -550,7 +620,7 @@ async function drawSimple() {
     return;
   }
   $('#csk')?.remove();
-  renderSimple(me, S, M, r);
+  renderSimple(me, S, M, r, keep);
 }
 
 function sChart(me) {
@@ -582,7 +652,8 @@ function sChart(me) {
   return c;
 }
 
-function renderSimple(me, S, M, r) {
+function renderSimple(me, S, M, r, keep) {
+  const z = keep && me.schart && $('#sreset') && !$('#sreset').hidden ? me.schart.timeScale().getVisibleLogicalRange() : null; // 后台刷新：用户缩放过就保留
   const c = sChart(me), [U, D] = colors(), last = S.p.at(-1), col = last >= S.base ? U : D;
   S.v = M ? S.p.map(x => (x / S.base - 1) * 100) : S.p; // 对比时换成相对起点的 %
   const data = S.t.map((t, i) => ({ time: t, value: S.v[i] }));
@@ -605,7 +676,7 @@ function renderSimple(me, S, M, r) {
     me.mser.setData(M.t.map((t, i) => ({ time: t, value: M.v[i] })));
   } else if (me.mser) { c.removeSeries(me.mser); me.mser = null; }
   c.applyOptions({ timeScale: { timeVisible: !!S.intraday, secondsVisible: false } });
-  reset(me);
+  if (z) c.timeScale().setVisibleLogicalRange(z); else reset(me);
   placeHL(me);
 
   const mn = M ? MKT.find(x => x[0] === me.mkt)?.[1] || me.mkt : '', bl = S.intraday ? '昨收' : '起点';
