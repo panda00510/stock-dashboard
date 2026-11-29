@@ -562,8 +562,9 @@ function watchPage() {
     <div class="wstrip" aria-label="大盘"><div id="strip" class="strip"></div></div>
     <div class="bar"><div class="scroll" role="group" aria-label="分组筛选">${['全部', ...groups()].map(g => { const n = counts(g);
       return `<button class="chip ${ui.group === g ? 'on' : ''} ${n ? '' : 'zero'}" data-act="group" data-v="${esc(g)}" aria-pressed="${ui.group === g}">${esc(g)}${n ? `<span>${n}</span>` : ''}</button>`; }).join('')}
-      <button class="chip addg" data-act="addgroup" aria-label="新建分组">${ICON.plus}新分组</button>${ui.group !== '全部' ? `<button class="chip" data-act="gedit" data-v="${esc(ui.group)}">管理「${esc(ui.group)}」</button>` : ''}</div>
-      <div class="seg2" role="group" aria-label="显示方式"><button data-act="view" data-v="card" class="${ui.view === 'card' ? 'on' : ''}" aria-pressed="${ui.view === 'card'}">${ICON.grid}卡片</button><button data-act="view" data-v="table" class="${ui.view === 'table' ? 'on' : ''}" aria-pressed="${ui.view === 'table'}">${ICON.list}表格</button></div></div>
+      <button class="chip addg" data-act="addgroup" aria-label="新建分组">${ICON.plus}新建</button></div>
+      <div class="btools">${ui.group !== '全部' ? `<button class="small" data-act="gedit" data-v="${esc(ui.group)}">管理「${esc(ui.group)}」</button>` : '<span></span>'}
+      <div class="seg2" role="group" aria-label="显示方式"><button data-act="view" data-v="card" class="${ui.view === 'card' ? 'on' : ''}" aria-pressed="${ui.view === 'card'}">${ICON.grid}卡片</button><button data-act="view" data-v="table" class="${ui.view === 'table' ? 'on' : ''}" aria-pressed="${ui.view === 'table'}">${ICON.list}表格</button></div></div></div>
     <div id="list"></div>
     <div id="wmore"></div>`);
   drawWatch('loading');
