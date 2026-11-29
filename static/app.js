@@ -13,8 +13,10 @@ const LS = {
   get(k, d) { try { return JSON.parse(localStorage[k]) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage[k] = JSON.stringify(v); return true; } catch { return false; } },
 };
-const ui = Object.assign({ rng: '1月', srng: '1月', mas: ['ma5', 'ma20', 'ma50'], view: 'card', group: '全部', sort: ['pct', -1], ssort: 'mc' }, LS.get('ui', {}));
+const ui = Object.assign({ rng: '1月', srng: '1月', mas: ['ma5', 'ma20', 'ma50'], view: 'card', group: '全部', sort: ['pct', -1], ssort: 'mc', lastTab: 'home' }, LS.get('ui', {}));
+if (!['home', 'watch', 'sectors'].includes(ui.lastTab)) ui.lastTab = 'home';
 const saveUi = () => LS.set('ui', ui);
+const rememberTab = t => { if (['home', 'watch', 'sectors'].includes(t) && ui.lastTab !== t) { ui.lastTab = t; saveUi(); } };
 const DEFAULT_WATCH = ['NVDA', 'QQQ', 'TSLA', 'VOO', 'AMD', 'MU', 'GOOGL', 'AVGO', 'MRVL', 'SPCX'];
 function cleanMe(m) { // 白名单校验：localStorage 可能被手改或来自旧版
   const seen = new Set(), wl = [];
@@ -379,18 +381,34 @@ async function route() {
   closeSheet(); upd('');
   applyColors();
   PREV = LAST; LAST = location.hash;
-  const [, page, sym, tab] = location.hash.split('/');
+  const hash = location.hash;
+  const [, page, sym, tab] = hash.split('/');
   if (page !== 'sectors' || !$('#secbar')) window.scrollTo(0, 0);
   if (page === 's' && sym) return detail(decodeURIComponent(sym).toUpperCase(), TABS.some(([k]) => k === tab) ? tab : 'daily');
-  if (page === 'sectors') return sectors(decodeURIComponent(sym || ''));
+  if (page === 'sectors') { rememberTab('sectors'); return sectors(decodeURIComponent(sym || '')); }
+  if (page === 'watch') { rememberTab('watch'); return watchPage(); }
+  if (!hash || hash === '#') { // 无明确路径时，回到上次的 tab（显式 #/ 仍是首页）
+    const t = ui.lastTab;
+    if (t === 'watch' || t === 'sectors') {
+      const next = t === 'watch' ? '#/watch' : '#/sectors';
+      history.replaceState(null, '', next);
+      LAST = location.hash;
+      rememberTab(t);
+      return t === 'watch' ? watchPage() : sectors('');
+    }
+  }
+  rememberTab('home');
   return home();
 }
 window.addEventListener('hashchange', route);
-function tick() { // 每 5 分钟、或切回本页时刷新首页/板块报价
+function tick() { // 每 5 分钟、或切回本页时刷新首页/自选/板块报价
   if (document.hidden) return;
   const nav = NAV;
   if (CUR?.sector) { const sec = SECT?.sectors.find(x => x.k === CUR.sector); sec && secData(sec, nav); }
-  else if (!location.hash.startsWith('#/s/') && $('#list')) { fillSec(); quotesSWR('home', allSyms(), nav, drawHome); }
+  else if (!location.hash.startsWith('#/s/') && ($('#mkt') || $('#list') || $('#heat'))) {
+    if ($('#heat') || $('#mkt')) fillSec();
+    quotesSWR('home', allSyms(), nav, drawQuotes);
+  }
 }
 setInterval(tick, 300e3);
 document.addEventListener('visibilitychange', tick);
@@ -411,7 +429,6 @@ const allSyms = () => [...new Set([...MARKET, 'DIA', ...ME.watchlist.map(w => w.
 function home() {
   const nav = NAV;
   loadSect().then(() => { if (nav === NAV) { drawMkt(); fillSec(); } }, () => nav === NAV && drawMkt()); // 有缓存时 SECT 同步就有了
-  const counts = g => g === '全部' ? ME.watchlist.length : ME.watchlist.filter(w => w.group === g).length;
   shell('home', `
     <div class="hgrid">
       <div class="hleft">
@@ -423,7 +440,15 @@ function home() {
         <nav class="heat" id="heat" aria-label="板块热力图：各板块今天平均涨跌"></nav>
         <p class="hnote">颜色越深涨跌越多 · 各板块取市值前 20 平均</p>
       </section>
-    </div>
+    </div>`);
+  drawMarket('loading');
+  if (SECT) fillSec();
+  quotesSWR('home', allSyms(), NAV, drawQuotes); // 仍拉自选报价：和自选页共用 home 缓存，预取逻辑不变
+}
+
+function watchPage() {
+  const counts = g => g === '全部' ? ME.watchlist.length : ME.watchlist.filter(w => w.group === g).length;
+  shell('watch', `
     <div class="shd"><h2>我的自选</h2><span>点任意股票看走势与白话解读</span></div>
     <form class="search" data-form="add"><label class="sbox">${ICON.search}<input name="q" placeholder="输入代码加入自选，如 TSLA、AAPL" autocomplete="off" autocapitalize="characters" enterkeyhint="go" aria-label="股票代码"></label>
       <button class="primary">加入</button></form>
@@ -431,22 +456,30 @@ function home() {
       return `<button class="chip ${ui.group === g ? 'on' : ''} ${n ? '' : 'zero'}" data-act="group" data-v="${g}" aria-pressed="${ui.group === g}">${g}${n ? `<span>${n}</span>` : ''}</button>`; }).join('')}</div>
       <div class="seg2" role="group" aria-label="显示方式"><button data-act="view" data-v="card" class="${ui.view === 'card' ? 'on' : ''}" aria-pressed="${ui.view === 'card'}">${ICON.grid}卡片</button><button data-act="view" data-v="table" class="${ui.view === 'table' ? 'on' : ''}" aria-pressed="${ui.view === 'table'}">${ICON.list}表格</button></div></div>
     <div id="list"></div>`);
-  drawHome('loading'); // Q 里有缓存就直接画卡片，缺的才骨架
-  if (SECT) fillSec(); // 排在自选详情预取之后
-  quotesSWR('home', allSyms(), NAV, drawHome);
+  drawWatch('loading');
+  quotesSWR('home', allSyms(), NAV, drawQuotes);
 }
 
-// st: 'loading' = 正在拉；Error = 拉失败；undefined = 已拉完
-function drawHome(st) {
-  if (!$('#list')) return;
+function drawQuotes(st) { // 首页或自选在场时各画各的，一次报价刷新两边都能用
+  if ($('#mkt') || $('#strip') || $('#heat')) drawMarket(st);
+  if ($('#list')) drawWatch(st);
+}
+
+function drawMarket(st) {
   drawMkt(MKST = st);
-  setHtml($('#strip'), MARKET.map(s => {
+  const strip = $('#strip'); if (!strip) return;
+  setHtml(strip, MARKET.map(s => {
     const q = Q[s];
     if (!q) return st === 'loading' ? sk('100%', 72, 16) : `<div class="box mk"><div class="s">${s === '^VIX' ? 'VIX 恐慌' : s}</div><div class="na">暂无</div></div>`;
     return `<div class="box mk ${cls(q.pct)}" data-go="#/s/${enc(s)}" role="link" tabindex="0"><div class="s">${s === '^VIX' ? 'VIX 恐慌指数' : s}</div>
       <div class="p mono">${f2(q.price)}</div>${ok(q.pct) ? `<div class="c mono ${cls(q.pct)}"><i aria-hidden="true">${arrow(q.pct)}</i>${sp(q.pct)}</div>` : ''}</div>`;
   }).join(''));
-  const L = h => setHtml($('#list'), h);
+}
+
+// st: 'loading' = 正在拉；Error = 拉失败；undefined = 已拉完
+function drawWatch(st) {
+  const listEl = $('#list'); if (!listEl) return;
+  const L = h => setHtml(listEl, h);
   if (!ME.watchlist.length) {
     L(`<div class="empty-st">${ICON.star(false, 44)}<p class="t">自选还是空的</p><p>在上面输入股票代码，或者先加几只示例股票，就能在这里一眼看到它们今天的涨跌。</p>
       <div class="acts"><button class="primary" data-act="sample">添加示例股票</button><a class="ghost" href="#/sectors">去板块看看</a></div></div>`);
@@ -621,6 +654,7 @@ function heroHtml(d, F) {
   const i = d.c.length - 1;
   const v = [F.m1 != null && `近 1 个月${F.m1 >= 0 ? '涨' : '跌'}了 ${nf(Math.abs(F.m1), 1)}%`, F.pos != null && posWord(F.pos)].filter(Boolean);
   return `${heroTop(d.c[i], d.chg[i], d.pct[i])}
+    <div class="hero-range" id="heroRange" hidden></div>
     ${v.length ? `<div class="verdict">${v.join('，')}。</div>` : ''}
     <div class="sub">最新交易日 ${esc(d.d[i])}（美股日期）· 更新于 ${sgt(d.ts)} 新加坡时间 · 免费延迟数据${d.stale ? ' · <span class="err-tx">拉取失败，显示旧缓存</span>' : ''}</div>`;
 }
@@ -1098,6 +1132,7 @@ function renderSimple(me, S, M, r, keep) {
   const lbl = S.intraday ? (S.day === etToday() ? '今天' : `最近交易日 ${S.day.slice(5)}`) : RLABEL[r];
   $('#rsum').innerHTML = `<span>${lbl}</span><b class="${cls(chg)}">${arrow(chg)} ${sp(chg)}</b><span class="mute mono">（${bl} ${f2(S.base)} → 现价 ${f2(last)}）</span>`
     + (M ? `<span class="mute">${esc(mn)} <b class="mk ${cls(mk)}">${sp(mk)}</b></span>` : '');
+  if (!me.heroOn) showDefaultHeroRange(me);
   $('#rhead').innerHTML = M ? `<span class="slg"><i style="background:${col}"></i>我的股票 ${esc(me.sym.replace('^', ''))}</span><span class="slg"><i style="background:${mkc}"></i>${esc(mn)}</span>` : HINT;
   const notes = [S.intraday ? '时间为美东时间，虚线是昨收（上一交易日收盘价）。' : '虚线是区间起点的价格。'];
   if (S.intraday && S.day !== etToday()) notes.push(`现在不在交易时段，显示的是最近一个交易日（${S.day}）。`);
@@ -1175,23 +1210,27 @@ function drawHover(me) {
   const top = h.touch ? 4 : Math.max(4, Math.min(h.y - th - 12, H - th - 4));
   tip.style.transform = `translate(${l}px,${top}px)`;
 }
-// 顶部大价格联动：只改已有文本节点；松手后用 heroHtml 原样恢复
+// 顶部大价格始终是今日涨跌（较上一交易日）。选中图表点或切换区间时，只在小字里标明区间变化。
+function setHeroRange(text, pct) {
+  const el = $('#heroRange'); if (!el) return;
+  if (!text) { el.hidden = true; el.textContent = ''; el.className = 'hero-range'; return; }
+  el.hidden = false;
+  el.className = 'hero-range' + (ok(pct) && pct !== 0 ? ' ' + cls(pct) : '');
+  el.innerHTML = text;
+}
 function heroSet(me, px, chg, pct, label) {
-  let R = me.hr;
-  if (!R || !R.row.isConnected) {
-    const h = $('#hero'), p = h?.querySelector('.price'), row = h?.querySelector('.chgrow');
-    if (!p?.firstChild || !row || row.children.length < 4) return;
-    R = me.hr = { price: p.firstChild, row, s: row.children };
-  }
   me.heroOn = true;
-  R.price.nodeValue = f2(px);
-  R.row.hidden = false; R.row.className = 'chgrow ' + cls(pct);
-  R.s[0].textContent = arrow(pct); R.s[1].textContent = sg(chg); R.s[2].textContent = sp(pct); R.s[3].textContent = label;
+  setHeroRange(`${esc(label)} · <b class="mono">${f2(px)}</b> <b class="mono">${sp(pct)}</b>`, pct);
+}
+function showDefaultHeroRange(me) {
+  const S = me.sv, r = me.sr || ui.srng;
+  if (!me.rangeTouched || !S || S.intraday) { setHeroRange(''); return; }
+  const last = S.p.at(-1), pct = (last / S.base - 1) * 100, lbl = RLABEL[r] || r;
+  setHeroRange(`${esc(lbl)} <b class="mono">${sp(pct)}</b>（较区间起点）`, pct);
 }
 function heroBack(me) {
-  if (!me.heroOn) return;
-  me.heroOn = false; me.hr = null;
-  const h = $('#hero'); if (me.d && h) { h._h = null; setHtml(h, heroHtml(me.d, me.F)); } // 悬停改过文本节点：强制重写
+  me.heroOn = false;
+  showDefaultHeroRange(me);
 }
 
 // 触摸手势（touch-action:pan-y，见 CSS）：竖划先动 → 交给页面滚动；横划超过 8px 或按住 150ms → 十字线模式并阻止滚动；
@@ -1531,19 +1570,19 @@ const ACT = {
   sreset() { if (CUR?.schart) reset(CUR); },
   scmp() { if (!CUR?.d || !CUR.mkt) return; CUR.cmpOn = !CUR.cmpOn; cmpBtn(CUR); drawSimple(); },
   smkt({ v }) { if (!CUR?.d || CUR.mkt === v || !MKT.some(m => m[0] === v)) return; CUR.mkt = v; cmpBtn(CUR); drawSimple(); },
-  back() { PREV != null ? history.back() : (location.hash = '#/'); },
-  sample() { ME.watchlist = DEFAULT_WATCH.map(sym => ({ sym, group: '观察' })); saveMe(); home(); },
-  group({ v }) { ui.group = v; saveUi(); home(); },
-  view({ v }) { ui.view = v; saveUi(); home(); },
-  sort({ v }) { ui.sort = ui.sort[0] === v ? [v, -ui.sort[1]] : [v, v === 'sym' || v === 'group' ? 1 : -1]; saveUi(); drawHome(); },
+  back() { PREV != null ? history.back() : (location.hash = ui.lastTab === 'watch' ? '#/watch' : ui.lastTab === 'sectors' ? '#/sectors' : '#/'); },
+  sample() { ME.watchlist = DEFAULT_WATCH.map(sym => ({ sym, group: '观察' })); saveMe(); watchPage(); },
+  group({ v }) { ui.group = v; saveUi(); watchPage(); },
+  view({ v }) { ui.view = v; saveUi(); watchPage(); },
+  sort({ v }) { ui.sort = ui.sort[0] === v ? [v, -ui.sort[1]] : [v, v === 'sym' || v === 'group' ? 1 : -1]; saveUi(); drawWatch(); },
   more({ sym }) {
     const w = ME.watchlist.find(x => x.sym === sym);
     sheet(`<h3>${esc(sym)}</h3><div class="mute" style="font-size:13px">移到分组</div>
       <div class="opts">${GROUPS.map(g => `<button class="o ${w?.group === g ? 'on' : ''}" data-act="setgroup" data-sym="${esc(sym)}" data-v="${g}">${g}</button>`).join('')}</div>
       <button class="o del" data-act="del" data-sym="${esc(sym)}">从自选删除</button><button class="o" data-act="close">取消</button>`, sym + ' 操作');
   },
-  setgroup({ sym, v }) { const w = ME.watchlist.find(x => x.sym === sym); if (w) w.group = v; closeSheet(); saveMe(); home(); },
-  del({ sym }) { ME.watchlist = ME.watchlist.filter(x => x.sym !== sym); closeSheet(); saveMe(); toast(`已删除 ${sym}`); home(); },
+  setgroup({ sym, v }) { const w = ME.watchlist.find(x => x.sym === sym); if (w) w.group = v; closeSheet(); saveMe(); watchPage(); },
+  del({ sym }) { ME.watchlist = ME.watchlist.filter(x => x.sym !== sym); closeSheet(); saveMe(); toast(`已删除 ${sym}`); watchPage(); },
   star({ sym }, btn) {
     const inW = ME.watchlist.some(w => w.sym === sym);
     ME.watchlist = inW ? ME.watchlist.filter(w => w.sym !== sym) : [{ sym, group: '观察' }, ...ME.watchlist];
@@ -1555,6 +1594,7 @@ const ACT = {
   },
   srng({ v }, btn) {
     ui.srng = v; saveUi();
+    if (CUR) CUR.rangeTouched = true;
     btn.parentNode.querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === btn); x.setAttribute('aria-pressed', x === btn); });
     drawSimple();
   },
@@ -1604,13 +1644,12 @@ const ACT = {
 // ---------- 首次访问 3 步引导（看完/跳过后 localStorage.tour 记住；设置里可重新打开）----------
 const WIDE = matchMedia('(min-width:768px)');
 const TSTEPS = [
-  ['怎么添加股票', () => '在首页顶部的输入框里输入股票代码（比如 TSLA），点「加入」，它就出现在你的自选里。', () => $('.search input')],
-  ['怎么看图表', () => `点开任意一只股票，${HOVER ? '鼠标移到走势图上' : '手指按住走势图左右拖动'}，就能看到每一天的价格；${HOVER ? '按住 Ctrl/⌘ 滚轮' : '双指'}可以放大缩小；打开「对比大盘」能看它和纳指、标普谁涨得多。`, () => $('.card[data-go],.srange')],
-  ['怎么看板块', () => `点${WIDE.matches ? '顶栏' : '底部'}的「板块」，看各行业今天谁涨谁跌；首页的彩色方块也能直接点进去。`, () => [...document.querySelectorAll('[data-nav="sectors"]')].find(e => e.offsetParent)],
+  ['怎么添加股票', () => '打开「自选」，在输入框里输入股票代码（比如 TSLA），点「加入」，它就会出现在下面的列表里。', () => $('.search input'), '#/watch'],
+  ['怎么看图表', () => `在「自选」里点开任意一只股票，${HOVER ? '鼠标移到走势图上' : '手指按住走势图左右拖动'}，就能看到每一天的价格；${HOVER ? '按住 Ctrl/⌘ 滚轮' : '双指'}可以放大缩小；打开「对比大盘」能看它和纳指、标普谁涨得多。大数字始终是今天的涨跌。`, () => $('.card[data-go],.srange'), '#/watch'],
+  ['怎么看板块', () => `点${WIDE.matches ? '顶栏' : '底部'}的「板块」，看各行业今天谁涨谁跌；也可以回「首页」，点彩色方块直接进入该板块。`, () => [...document.querySelectorAll('[data-nav="sectors"]')].find(e => e.offsetParent)],
 ];
 const TOUR = { i: 0, el: null, hl: null, back: null };
-function tour(i) {
-  if (i >= TSTEPS.length) return tourEnd();
+function tourPaint(i) {
   let d = TOUR.el;
   if (!d) {
     TOUR.back = document.activeElement;
@@ -1627,6 +1666,17 @@ function tour(i) {
   const el = TOUR.hl = target();
   if (el) { el.classList.add('tour-hl'); el.scrollIntoView({ block: 'center', behavior: REDUCED ? 'auto' : 'smooth' }); }
   d.querySelector('.primary').focus({ preventScroll: true });
+}
+function tour(i) {
+  if (i >= TSTEPS.length) return tourEnd();
+  const hash = TSTEPS[i][3];
+  TOUR.i = i;
+  if (hash && location.hash !== hash) {
+    location.hash = hash; // 先切到对应 tab，等路由画完再标出目标
+    setTimeout(() => { if (TOUR.i === i) tourPaint(i); }, 180);
+    return;
+  }
+  tourPaint(i);
 }
 function tourEnd() {
   if (!TOUR.el) return;
@@ -1649,7 +1699,7 @@ const FORMS = {
     ME.watchlist.unshift({ sym: s, group: ui.group === '全部' ? '观察' : ui.group });
     saveMe();
     toast(`已加入 ${s}`);
-    home();
+    watchPage();
   },
 };
 

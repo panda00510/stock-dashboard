@@ -219,7 +219,7 @@ svg{flex:none}
 .logo .wm{line-height:1;padding-bottom:1px}
 .logo .wm i{font-style:normal;font-weight:600;color:var(--accent2);margin-left:2px}
 .topnav{display:none;gap:4px;margin-left:18px;padding:4px;border-radius:999px;background:var(--card2);border:1px solid var(--line)}
-.topnav a{display:flex;align-items:center;height:34px;padding:0 18px;border-radius:999px;color:var(--mute);font-size:14px;font-weight:600;transition:background-color .18s,color .18s,box-shadow .18s}
+.topnav a{display:flex;align-items:center;height:34px;padding:0 14px;border-radius:999px;color:var(--mute);font-size:14px;font-weight:600;transition:background-color .18s,color .18s,box-shadow .18s}
 .topnav a:hover{color:var(--hi)}
 .topnav a.on{color:var(--hi);background:var(--card);box-shadow:var(--e1)}
 .upd{
@@ -251,7 +251,7 @@ svg{flex:none}
 /* ===== 底部悬浮胶囊导航（手机）===== */
 .tabbar{
   position:fixed;left:16px;right:16px;bottom:calc(10px + var(--safe-b));z-index:30;
-  display:grid;grid-template-columns:repeat(2,1fr);gap:6px;
+  display:grid;grid-template-columns:repeat(3,1fr);gap:4px;
   height:var(--tab);padding:6px;border:1px solid var(--line2);border-radius:999px;
   background:var(--tabbg);backdrop-filter:blur(24px) saturate(1.5);-webkit-backdrop-filter:blur(24px) saturate(1.5);
   box-shadow:var(--e3);
@@ -511,6 +511,11 @@ tbody tr:hover td{background:var(--card-hi)}
   font-size:15px;color:var(--hi);line-height:1.6;
 }
 .hero .sub{font-size:12px;color:var(--mute);margin-top:8px}
+.hero-range{margin-top:8px;font-size:13px;font-weight:500;color:var(--mute);line-height:1.45;min-height:0}
+.hero-range[hidden]{display:none}
+.hero-range b{font-variant-numeric:tabular-nums}
+#main > .shd:first-child{margin-top:2px}
+
 .dtop{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
 .dside{display:grid;gap:14px;align-content:start;min-width:0}
 @media(min-width:1024px){.dtop{grid-template-columns:minmax(0,1fr) 364px;gap:24px;align-items:start}}
@@ -727,7 +732,7 @@ tbody tr:hover td{background:var(--card-hi)}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="pandamark" viewBox="38.39 65.42 395.95 347.16"><path d="M 114.500 65.954 C 102.427 68.582, 90.119 75.639, 82.462 84.324 C 76.509 91.076, 70.364 103.593, 68.382 113 C 65.512 126.625, 67.613 144.702, 73.622 158.093 L 76.150 163.726 73.062 168.745 C 66.132 180.008, 55.837 204.321, 49.209 225.076 C 35.559 267.819, 34.810 306.439, 47.054 336.130 C 61.409 370.943, 94.268 394.664, 143 405.394 C 193.337 416.477, 271.315 414.542, 324 400.903 C 374.279 387.886, 407.376 364.811, 423.544 331.500 C 442.086 293.301, 436.568 239.960, 408.374 184.841 C 405.354 178.937, 402.832 173.296, 402.768 172.304 C 402.704 171.312, 404.493 166.675, 406.743 162 C 412.457 150.127, 414.359 140.577, 413.783 126.652 C 413.424 118.001, 412.729 113.823, 410.682 108.023 C 405.508 93.365, 394.965 81.463, 381.500 75.079 C 359.675 64.732, 332.215 69.353, 311.266 86.897 C 303.750 93.192, 295.123 103.964, 291.724 111.300 L 289.500 116.100 284.500 115.509 C 281.750 115.183, 274.325 114.275, 268 113.490 C 244.682 110.595, 211.779 112.057, 198.696 116.568 C 196.053 117.480, 193.769 118.062, 193.620 117.862 C 193.470 117.663, 191.683 113.940, 189.647 109.589 C 177.286 83.170, 154.264 66.757, 127.829 65.520 C 122.698 65.280, 116.700 65.475, 114.500 65.954 M 221.500 121.699 C 215.445 122.249, 201.752 125.084, 199.571 126.240 C 198.510 126.802, 194.167 127.651, 189.920 128.126 C 157.413 131.763, 120.376 144.011, 97.748 158.607 C 86.571 165.816, 82.308 170.422, 76.977 181.047 C 46.933 240.915, 39.500 298.294, 56.951 335.619 C 73.941 371.955, 108.710 391.971, 170 400.697 C 187.690 403.215, 248.607 403.225, 270.662 400.712 C 348.411 391.855, 394.470 368.752, 414.870 328.379 C 427.599 303.187, 428.521 268.076, 417.420 231.236 C 413.436 218.015, 404.800 197.092, 398.876 186.309 C 393.301 176.162, 378.725 163.689, 356.855 150.352 C 335.858 137.547, 318.932 131.214, 294.393 126.982 C 263.183 121.599, 240.625 119.964, 221.500 121.699 M 287.773 167.555 C 279.662 169.521, 273.250 173.060, 267.719 178.623 C 261.971 184.402, 258.921 189.415, 255.902 198.038 C 252.577 207.537, 252.593 227.003, 255.936 239 C 266.887 278.302, 300.579 309.899, 333.500 311.741 C 353.724 312.873, 368.570 304.496, 376.726 287.350 C 383.365 273.393, 384.226 258.194, 379.437 239.489 C 370.443 204.353, 341.038 173.992, 309.792 167.581 C 300.607 165.697, 295.464 165.691, 287.773 167.555 M 167.335 170.096 C 164.494 170.571, 158.445 172.319, 153.892 173.980 C 117.282 187.341, 88 226.212, 88 261.450 C 88 282.610, 96.183 296.894, 112.846 304.819 C 119.279 307.879, 121.410 308.372, 129.973 308.785 C 142.206 309.374, 152.187 307.341, 164 301.856 C 186.814 291.262, 205.201 272.842, 215.956 249.804 C 221.069 238.851, 222.963 231.513, 223.648 220 C 225.685 185.747, 201.572 164.378, 167.335 170.096 M 299.344 221.031 C 290.801 222.743, 282.497 229.080, 278.418 237 C 275.555 242.558, 275.953 253.195, 279.263 259.620 C 287.537 275.675, 309.537 279.582, 323.799 267.528 C 334.815 258.217, 335.419 239.572, 325.040 229.194 C 318.374 222.528, 308.123 219.271, 299.344 221.031 M 151.435 231.890 C 133.242 240.154, 129.295 263.133, 143.821 276.227 C 149.656 281.487, 154.300 283.262, 162.500 283.367 C 173.732 283.511, 183.191 278.064, 188.320 268.500 C 189.995 265.376, 190.469 262.747, 190.483 256.500 C 190.498 249.565, 190.136 247.880, 187.763 243.845 C 184.632 238.517, 178.530 233.313, 173.175 231.400 C 167.653 229.428, 156.292 229.684, 151.435 231.890 M 298.500 247.161 C 292.851 250.267, 291.129 258.351, 295.054 263.341 C 297.915 266.979, 303.689 268.588, 308.356 267.047 C 317.670 263.974, 318.896 251.505, 310.316 247.117 C 307.547 245.701, 301.111 245.725, 298.500 247.161 M 159.400 260.400 C 153.635 266.165, 155.381 274.335, 163.031 277.396 C 170.127 280.235, 176.592 277.337, 179.079 270.204 C 179.985 267.603, 179.854 266.366, 178.341 263.277 C 176.141 258.783, 173.017 257.035, 167.150 257.015 C 163.526 257.002, 162.233 257.567, 159.400 260.400 M 222.951 300.061 C 210.734 301.860, 198.321 308.565, 194.209 315.588 C 189.759 323.187, 192.949 332.146, 202.286 338.277 C 208.372 342.272, 215.341 344.788, 222.733 345.656 L 228 346.275 228 357.979 L 228 369.682 222.750 370.867 C 215.952 372.401, 209.956 375.822, 208.030 379.265 C 205.757 383.329, 208.034 386.768, 215.452 390.473 C 220.537 393.013, 222.810 393.502, 231.065 393.834 C 256.097 394.839, 269.420 381.662, 251.680 373.443 C 248.839 372.127, 244.598 370.762, 242.257 370.411 L 238 369.773 238 358.406 C 238 347.407, 238.073 347.025, 240.250 346.624 C 241.488 346.395, 245.425 345.676, 249 345.024 C 262.399 342.582, 274.072 334.465, 275.555 326.560 C 276.738 320.250, 275.272 316.135, 270.014 311.014 C 260.533 301.779, 241.449 297.337, 222.951 300.061 M 227.718 310.030 C 217.539 312.592, 215.362 316.560, 222 320.449 C 226.998 323.378, 242.685 323.408, 248.500 320.500 C 254.427 317.536, 254.462 314.534, 248.599 311.941 C 243.300 309.597, 233.135 308.667, 227.718 310.030" fill-rule="evenodd"/></symbol></svg>
 <header class="top">
   <a class="logo" href="#/" aria-label="Panda 看盘 首页"><span class="lm"><svg viewBox="38.39 65.42 395.95 347.16" aria-hidden="true"><use href="#pandamark"/></svg></span><span class="wm">Panda <i>看盘</i></span></a>
-  <nav class="topnav" aria-label="主导航"><a href="#/" data-nav="home">自选</a><a href="#/sectors" data-nav="sectors">板块</a></nav>
+  <nav class="topnav" aria-label="主导航"><a href="#/" data-nav="home">首页</a><a href="#/watch" data-nav="watch">自选</a><a href="#/sectors" data-nav="sectors">板块</a></nav>
   <button class="upd" id="upd" type="button" hidden aria-live="polite"></button>
   <button class="icon" id="thm" type="button" data-act="toggletheme" aria-label="切换深色/浅色"><svg class="i-sun" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg><svg class="i-moon" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
   <button class="icon" type="button" data-act="settings" aria-label="设置"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
@@ -741,12 +746,11 @@ tbody tr:hover td{background:var(--card-hi)}
     </div>
     <div class="box heatcard"><div class="heat"><i class="sk" style="position:absolute;inset:0;border-radius:inherit"></i></div></div>
   </div>
-  <div class="sk" style="height:48px;margin-bottom:14px;border-radius:14px"></div>
-  <div class="cards"><i class="sk" style="height:156px;border-radius:20px"></i><i class="sk" style="height:156px;border-radius:20px"></i><i class="sk" style="height:156px;border-radius:20px"></i></div>
   <p class="wake">服务器刚醒来，正在取数据，请稍等…</p>
 </main>
 <nav class="tabbar" aria-label="主导航">
-  <a href="#/" data-nav="home"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>自选</a>
+  <a href="#/" data-nav="home"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.5L12 4l8 7.5"/><path d="M6 10.5V20h12V10.5"/><path d="M10 20v-6h4v6"/></svg>首页</a>
+  <a href="#/watch" data-nav="watch"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>自选</a>
   <a href="#/sectors" data-nav="sectors"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6M3 20h18"/></svg>板块</a>
 </nav>
 <script defer src="/lwc.js"></script>
