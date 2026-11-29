@@ -2,7 +2,91 @@
 const LC = LightweightCharts;
 const RANGES = { '5天': 5, '1月': 21, '3月': 63, '6月': 126, '1年': 252 }; // 交易日数
 const MARKET = ['QQQ', 'VOO', '^VIX'];
-const GROUPS = ['长线', '短线', '观察'];
+// === watch-model begin ===
+const DEFAULT_GROUPS = ['长线', '短线', '观察'];
+const DEF_GROUP = '观察';
+const MAX_GROUPS = 12;
+const MAX_GNAME = 8;
+
+function normGroup(s) {
+  return String(s ?? '').trim().replace(/\s+/g, ' ').slice(0, MAX_GNAME);
+}
+function cleanGroups(arr, extra = []) {
+  const seen = new Set(), out = [];
+  const list = (Array.isArray(arr) && arr.length) ? [...arr, ...extra] : [...DEFAULT_GROUPS, ...extra];
+  for (const raw of list) {
+    const g = normGroup(raw);
+    if (g && g !== '全部' && !seen.has(g)) { seen.add(g); out.push(g); }
+  }
+  if (!out.includes(DEF_GROUP)) out.push(DEF_GROUP);
+  return out.slice(0, MAX_GROUPS);
+}
+function cleanMe(m) { // 白名单校验：localStorage 可能被手改或来自旧版；旧数据没有 groups 时，从默认分组 + 已有股票的分组名恢复
+  const extra = (Array.isArray(m?.watchlist) ? m.watchlist : []).map(x => x?.group);
+  // 旧数据没有 groups：从股票上的分组名恢复；已有 groups 则以它为准，未知分组的股票退回「观察」
+  const groups = cleanGroups(m?.groups, Array.isArray(m?.groups) ? [] : extra);
+  const allowed = new Set(groups);
+  const seen = new Set(), wl = [];
+  for (const x of Array.isArray(m?.watchlist) ? m.watchlist.slice(0, 200) : []) {
+    const s = String(x?.sym ?? '').toUpperCase();
+    if (SYM.test(s) && !seen.has(s)) {
+      seen.add(s);
+      const g = normGroup(x.group);
+      wl.push({ sym: s, group: allowed.has(g) ? g : DEF_GROUP });
+    }
+  }
+  return { watchlist: wl, color: m?.color === 'cn' ? 'cn' : 'us', groups };
+}
+function applyDelStock(me, sym) {
+  const i = me.watchlist.findIndex(w => w.sym === sym);
+  if (i < 0) return { me, undone: null };
+  const row = me.watchlist[i];
+  return { me: { ...me, watchlist: me.watchlist.filter((_, j) => j !== i) }, undone: { i, row } };
+}
+function applyUndoStock(me, undone) {
+  if (!undone?.row) return me;
+  const wl = me.watchlist.slice();
+  if (wl.some(w => w.sym === undone.row.sym)) return me;
+  wl.splice(Math.min(undone.i, wl.length), 0, undone.row);
+  return { ...me, watchlist: wl };
+}
+function applyMove(me, sym, group) {
+  const g = me.groups.includes(group) ? group : DEF_GROUP;
+  return { ...me, watchlist: me.watchlist.map(w => w.sym === sym ? { ...w, group: g } : w) };
+}
+function applyAddGroup(me, name) {
+  const g = normGroup(name);
+  if (!g || g === '全部') return { me, err: '给分组起个 1 到 8 个字的名字' };
+  if (me.groups.includes(g)) return { me, err: '已经有这个分组了' };
+  if (me.groups.length >= MAX_GROUPS) return { me, err: '分组最多 12 个' };
+  return { me: { ...me, groups: [...me.groups, g] }, group: g };
+}
+function applyRenameGroup(me, from, name) {
+  if (from === DEF_GROUP) return { me, err: '「观察」是默认分组，不能改名' };
+  const g = normGroup(name);
+  if (!g || g === '全部') return { me, err: '给分组起个 1 到 8 个字的名字' };
+  if (g !== from && me.groups.includes(g)) return { me, err: '已经有这个分组了' };
+  if (!me.groups.includes(from)) return { me, err: '找不到这个分组' };
+  return {
+    me: {
+      ...me,
+      groups: me.groups.map(x => x === from ? g : x),
+      watchlist: me.watchlist.map(w => w.group === from ? { ...w, group: g } : w),
+    },
+    group: g,
+  };
+}
+function applyDelGroup(me, name, withStocks) {
+  if (name === DEF_GROUP) return { me, err: '「观察」是默认分组，不能删除。里面的股票可以移走或删掉。' };
+  if (!me.groups.includes(name)) return { me, err: '找不到这个分组' };
+  const hit = me.watchlist.filter(w => w.group === name);
+  const groups = me.groups.filter(g => g !== name);
+  const watchlist = withStocks
+    ? me.watchlist.filter(w => w.group !== name)
+    : me.watchlist.map(w => w.group === name ? { ...w, group: DEF_GROUP } : w);
+  return { me: { ...me, groups, watchlist }, moved: hit, withStocks };
+}
+// === watch-model end ===
 const MA = { ma5: ['MA5', '--ma5'], ma20: ['MA20', '--ma20'], ma50: ['MA50', '--ma50'] }; // 颜色是 CSS 变量，随主题变
 const CMPC = ['--accent2', '--ma5', '--ma50']; // 多股对比线（CSS 变量，随主题）
 const SYM = /^\^?[A-Z0-9][A-Z0-9.\-=]{0,11}$/;
@@ -18,15 +102,9 @@ if (!['home', 'watch', 'sectors'].includes(ui.lastTab)) ui.lastTab = 'home';
 const saveUi = () => LS.set('ui', ui);
 const rememberTab = t => { if (['home', 'watch', 'sectors'].includes(t) && ui.lastTab !== t) { ui.lastTab = t; saveUi(); } };
 const DEFAULT_WATCH = ['NVDA', 'QQQ', 'TSLA', 'VOO', 'AMD', 'MU', 'GOOGL', 'AVGO', 'MRVL', 'SPCX'];
-function cleanMe(m) { // 白名单校验：localStorage 可能被手改或来自旧版
-  const seen = new Set(), wl = [];
-  for (const x of Array.isArray(m?.watchlist) ? m.watchlist.slice(0, 200) : []) {
-    const s = String(x?.sym ?? '').toUpperCase();
-    if (SYM.test(s) && !seen.has(s)) { seen.add(s); wl.push({ sym: s, group: GROUPS.includes(x.group) ? x.group : '观察' }); }
-  }
-  return { watchlist: wl, color: m?.color === 'cn' ? 'cn' : 'us' };
-}
-let ME = localStorage.me ? cleanMe(LS.get('me', {})) : cleanMe({ watchlist: DEFAULT_WATCH.map(sym => ({ sym, group: '观察' })) });
+let ME = localStorage.me ? cleanMe(LS.get('me', {})) : cleanMe({ watchlist: DEFAULT_WATCH.map(sym => ({ sym, group: DEF_GROUP })) });
+const groups = () => ME.groups;
+let EDIT = false; // 自选页编辑模式，只在这次打开里有效，不写入 localStorage
 let H = {}, CUR = null, charts = [], NAV = 0, LAST = null, PREV = null;
 const $ = s => document.querySelector(s);
 
@@ -60,18 +138,33 @@ function applyTheme() {
 MQL.addEventListener?.('change', applyTheme);
 const heat = x => x > 70 ? 'hot' : x < 30 ? 'cold' : '';
 
-function toast(msg) {
+let UNDO = null;
+function toast(msg, undo) {
   $('.toast')?.remove();
-  const t = Object.assign(document.createElement('div'), { className: 'toast', textContent: msg });
+  if (UNDO?.timer) clearTimeout(UNDO.timer);
+  UNDO = undo ? { ...undo } : null;
+  const t = Object.assign(document.createElement('div'), { className: 'toast' + (undo ? ' undo' : '') });
   t.setAttribute('role', 'status');
+  const lab = document.createElement('span');
+  lab.textContent = msg;
+  t.append(lab);
+  if (undo) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: '撤销' });
+    b.setAttribute('data-act', 'undo');
+    t.append(b);
+    UNDO.timer = setTimeout(() => { UNDO = null; t.remove(); }, 5000);
+  } else {
+    setTimeout(() => t.remove(), 2400);
+  }
   document.body.append(t);
-  setTimeout(() => t.remove(), 2400);
 }
+function commitMe(next) { ME = cleanMe(next); saveMe(); }
 
 // ---------- 图标 / 骨架 / 出错 ----------
 const ICON = {
   back: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
   more: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   star: (on, s = 18) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>`,
   cloud: '<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-8A6 6 0 0 0 6.2 11 3.5 3.5 0 0 0 7 18z"/><path d="M12 11v3M12 16.5v.01"/></svg>',
   chart: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M7 4v16M17 4v16"/><rect x="5" y="8" width="4" height="7" rx="1"/><rect x="15" y="6" width="4" height="9" rx="1"/></svg>',
@@ -388,6 +481,7 @@ async function route() {
   if (page === 's' && sym) return detail(decodeURIComponent(sym).toUpperCase(), TABS.some(([k]) => k === tab) ? tab : 'daily');
   if (page === 'sectors') { rememberTab('sectors'); return sectors(decodeURIComponent(sym || '')); }
   if (page === 'watch') { rememberTab('watch'); return watchPage(); }
+  if (EDIT) EDIT = false;
   if (!hash || hash === '#') { // 无明确路径时，回到上次的 tab（显式 #/ 仍是首页）
     const t = ui.lastTab;
     if (t === 'watch' || t === 'sectors') {
@@ -461,12 +555,14 @@ function home() {
 function watchPage() {
   const counts = g => g === '全部' ? ME.watchlist.length : ME.watchlist.filter(w => w.group === g).length;
   shell('watch', `
-    <div class="shd"><h2>我的自选</h2><span>点任意股票看走势与白话解读</span></div>
+    <div class="shd"><h2>我的自选</h2><button class="small ${EDIT ? 'on' : ''}" data-act="edit" aria-pressed="${EDIT}">${EDIT ? '完成' : '编辑'}</button></div>
+    <p class="whint">${EDIT ? '点「删除」或向左滑可以去掉股票。要改组名或删组，先点上面的分组，再点「管理」。不想改了就点「完成」。' : '点股票看走势。想删除或改分组，点右上角「编辑」；卡片向左滑也能删除。自选只保存在这台手机上。'}</p>
     <form class="search" data-form="add"><label class="sbox">${ICON.search}<input name="q" placeholder="输入代码加入自选，如 TSLA、AAPL" autocomplete="off" autocapitalize="characters" enterkeyhint="go" aria-label="股票代码"></label>
       <button class="primary">加入</button></form>
     <div class="wstrip" aria-label="大盘"><div id="strip" class="strip"></div></div>
-    <div class="bar"><div class="scroll" role="group" aria-label="分组筛选">${['全部', ...GROUPS].map(g => { const n = counts(g);
-      return `<button class="chip ${ui.group === g ? 'on' : ''} ${n ? '' : 'zero'}" data-act="group" data-v="${g}" aria-pressed="${ui.group === g}">${g}${n ? `<span>${n}</span>` : ''}</button>`; }).join('')}</div>
+    <div class="bar"><div class="scroll" role="group" aria-label="分组筛选">${['全部', ...groups()].map(g => { const n = counts(g);
+      return `<button class="chip ${ui.group === g ? 'on' : ''} ${n ? '' : 'zero'}" data-act="group" data-v="${esc(g)}" aria-pressed="${ui.group === g}">${esc(g)}${n ? `<span>${n}</span>` : ''}</button>`; }).join('')}
+      <button class="chip addg" data-act="addgroup" aria-label="新建分组">${ICON.plus}新分组</button>${ui.group !== '全部' ? `<button class="chip" data-act="gedit" data-v="${esc(ui.group)}">管理「${esc(ui.group)}」</button>` : ''}</div>
       <div class="seg2" role="group" aria-label="显示方式"><button data-act="view" data-v="card" class="${ui.view === 'card' ? 'on' : ''}" aria-pressed="${ui.view === 'card'}">${ICON.grid}卡片</button><button data-act="view" data-v="table" class="${ui.view === 'table' ? 'on' : ''}" aria-pressed="${ui.view === 'table'}">${ICON.list}表格</button></div></div>
     <div id="list"></div>
     <div id="wmore"></div>`);
@@ -760,25 +856,29 @@ function spark(arr, id) { // id 固定（按代码）：同样的数据生成同
     <polyline points="${pts}" fill="none" stroke="${c}" stroke-width="1.75" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
 }
 
+function cardActs(w) {
+  const s = esc(w.sym);
+  return EDIT ? `<div class="cedit"><button type="button" class="ghost" data-act="more" data-sym="${s}">改分组</button><button type="button" class="ghost danger" data-act="del" data-sym="${s}">删除</button></div>` : '';
+}
 function card(w, loading) {
   const q = Q[w.sym], s = esc(w.sym);
   const more = `<button class="icon more" data-act="more" data-sym="${s}" aria-label="${s}：移动分组或删除">${ICON.more}</button>`;
-  const pill = ui.group === '全部' ? `<span class="pill">${w.group}</span>` : '';
-  if (!q) return `<article class="box card"><div class="c-top"><div class="c-id"><b class="sym">${s}</b>${pill}
-    ${loading ? `<div class="skl" style="margin-top:8px">${sk('60%', 13)}${sk('100%', 44)}</div>` : '<div class="na">暂时取不到行情</div>'}</div>${more}</div></article>`;
-  const meta = [
-    ok(q.m1) && `<span>近1月 <b class="mono ${cls(q.m1)}">${sp(q.m1)}</b></span>`,
-    ok(q.rsi) && `<span>冷热度 <b class="mono ${heat(q.rsi)}">${nf(q.rsi, 0)}</b></span>`,
-    ok(q.pos52) && `<span title="在 52 周最低到最高之间的 ${nf(q.pos52, 0)}% 位置">52周位置<i class="bar52"><em style="left:${clamp(q.pos52)}%"></em></i></span>`,
-  ].filter(Boolean).join('');
-  return `<article class="box card" data-go="#/s/${enc(w.sym)}" role="link" tabindex="0" aria-label="${s} 详情">
-    <div class="c-top"><div class="c-id"><div><b class="sym">${s}</b>${pill}</div>${q.name && q.name !== w.sym ? `<div class="nm">${esc(q.name)}</div>` : ''}</div>
+  const pill = ui.group === '全部' ? `<span class="pill">${esc(w.group)}</span>` : '';
+  const go = EDIT ? '' : ` data-go="#/s/${enc(w.sym)}" role="link" tabindex="0" aria-label="${s} 详情"`;
+  const inner = !q
+    ? `<div class="c-top"><div class="c-id"><b class="sym">${s}</b>${pill}
+    ${loading ? `<div class="skl" style="margin-top:8px">${sk('60%', 13)}${sk('100%', 44)}</div>` : '<div class="na">暂时取不到行情</div>'}</div>${more}</div>${cardActs(w)}`
+    : `<div class="c-top"><div class="c-id"><div><b class="sym">${s}</b>${pill}</div>${q.name && q.name !== w.sym ? `<div class="nm">${esc(q.name)}</div>` : ''}</div>
       <div class="c-px"><div class="px mono" data-pk="c:${esc(q.sym)}">${f2(q.price)}</div>${ok(q.pct) ? `<div class="badge ${cls(q.pct)}">${sp(q.pct)}</div>` : ''}</div>${more}</div>
-    ${spark(q.spark, 'g' + w.sym.replace(/[^A-Z0-9]/g, '_'))}${meta ? `<div class="c-meta">${meta}</div>` : ''}
-  </article>`;
+    ${spark(q.spark, 'g' + w.sym.replace(/[^A-Z0-9]/g, '_'))}${ok(q.m1) || ok(q.rsi) || ok(q.pos52) ? `<div class="c-meta">${[
+      ok(q.m1) && `<span>近1月 <b class="mono ${cls(q.m1)}">${sp(q.m1)}</b></span>`,
+      ok(q.rsi) && `<span>冷热度 <b class="mono ${heat(q.rsi)}">${nf(q.rsi, 0)}</b></span>`,
+      ok(q.pos52) && `<span title="在 52 周最低到最高之间的 ${nf(q.pos52, 0)}% 位置">52周位置<i class="bar52"><em style="left:${clamp(q.pos52)}%"></em></i></span>`,
+    ].filter(Boolean).join('')}</div>` : ''}${cardActs(w)}`;
+  return `<div class="swrow" data-sym="${s}"><button type="button" class="swdel" data-act="del" data-sym="${s}" tabindex="-1" aria-hidden="true">删除</button><article class="box card"${go}>${inner}</article></div>`;
 }
 
-const TCOLS = [['sym', '代码'], ['price', '现价'], ['pct', '今天'], ['m1', '近1月'], ['rsi', '冷热度'], ['pos52', '52周位置'], ['group', '分组']];
+const TCOLS = [['sym', '代码'], ['price', '现价'], ['pct', '今天'], ['m1', '近1月'], ['rsi', '冷热度'], ['pos52', '52周位置'], ['group', '分组'], ['act', '']];
 function table(list) {
   const [k, dir] = ui.sort;
   const val = w => k === 'sym' ? w.sym : k === 'group' ? w.group : Q[w.sym]?.[k];
@@ -789,12 +889,13 @@ function table(list) {
   });
   const o = (x, f) => ok(x) ? f(x) : '';
   return `<div class="box tw"><table><thead><tr>${TCOLS.map(([c, t]) =>
-    `<th data-act="sort" data-v="${c}" class="${c === k ? 'on' : ''}" aria-sort="${c === k ? (dir > 0 ? 'ascending' : 'descending') : 'none'}">${t}${c === k ? (dir > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr></thead>
+    c === 'act' ? '<th></th>' : `<th data-act="sort" data-v="${c}" class="${c === k ? 'on' : ''}" aria-sort="${c === k ? (dir > 0 ? 'ascending' : 'descending') : 'none'}">${t}${c === k ? (dir > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr></thead>
     <tbody>${rows.map(w => {
       const q = Q[w.sym] || {};
-      return `<tr data-go="#/s/${enc(w.sym)}" tabindex="0"><td><b>${esc(w.sym)}</b>${q.name ? `<div class="nm" style="max-width:130px">${esc(q.name)}</div>` : ''}</td>
+      return `<tr ${EDIT ? '' : `data-go="#/s/${enc(w.sym)}" tabindex="0"`}><td><b>${esc(w.sym)}</b>${q.name ? `<div class="nm" style="max-width:130px">${esc(q.name)}</div>` : ''}</td>
         <td class="mono">${o(q.price, f2)}</td><td class="mono ${cls(q.pct)}">${o(q.pct, sp)}</td><td class="mono ${cls(q.m1)}">${o(q.m1, sp)}</td>
-        <td class="mono ${heat(q.rsi)}">${o(q.rsi, x => nf(x, 0))}</td><td class="mono">${o(q.pos52, x => nf(x, 0) + '%')}</td><td><span class="pill" style="margin:0">${w.group}</span></td></tr>`;
+        <td class="mono ${heat(q.rsi)}">${o(q.rsi, x => nf(x, 0))}</td><td class="mono">${o(q.pos52, x => nf(x, 0) + '%')}</td><td><span class="pill" style="margin:0">${esc(w.group)}</span></td>
+        <td class="tact"><button type="button" class="icon more" data-act="more" data-sym="${esc(w.sym)}" aria-label="${esc(w.sym)}：移动分组或删除">${ICON.more}</button>${EDIT ? `<button type="button" class="small danger" data-act="del" data-sym="${esc(w.sym)}">删除</button>` : ''}</td></tr>`;
     }).join('')}</tbody></table></div><div class="note">点列头排序；左右滑动看更多列。冷热度 70 以上偏热、30 以下偏冷。</div>`;
 }
 
@@ -1772,26 +1873,87 @@ const ACT = {
   scmp() { if (!CUR?.d || !CUR.mkt) return; CUR.cmpOn = !CUR.cmpOn; cmpBtn(CUR); drawSimple(); },
   smkt({ v }) { if (!CUR?.d || CUR.mkt === v || !MKT.some(m => m[0] === v)) return; CUR.mkt = v; cmpBtn(CUR); drawSimple(); },
   back() { PREV != null ? history.back() : (location.hash = ui.lastTab === 'watch' ? '#/watch' : ui.lastTab === 'sectors' ? '#/sectors' : '#/'); },
-  sample() { ME.watchlist = DEFAULT_WATCH.map(sym => ({ sym, group: '观察' })); saveMe(); watchPage(); },
+  sample() { commitMe({ ...ME, watchlist: DEFAULT_WATCH.map(sym => ({ sym, group: DEF_GROUP })) }); watchPage(); },
   group({ v }) { ui.group = v; saveUi(); watchPage(); },
   view({ v }) { ui.view = v; saveUi(); watchPage(); },
-  sort({ v }) { ui.sort = ui.sort[0] === v ? [v, -ui.sort[1]] : [v, v === 'sym' || v === 'group' ? 1 : -1]; saveUi(); drawWatch(); },
+  sort({ v }) { if (v === 'act') return; ui.sort = ui.sort[0] === v ? [v, -ui.sort[1]] : [v, v === 'sym' || v === 'group' ? 1 : -1]; saveUi(); drawWatch(); },
+  edit() { EDIT = !EDIT; closeSwipes(); watchPage(); },
   more({ sym }) {
     const w = ME.watchlist.find(x => x.sym === sym);
     sheet(`<h3>${esc(sym)}</h3><div class="mute" style="font-size:13px">移到分组</div>
-      <div class="opts">${GROUPS.map(g => `<button class="o ${w?.group === g ? 'on' : ''}" data-act="setgroup" data-sym="${esc(sym)}" data-v="${g}">${g}</button>`).join('')}</div>
+      <div class="opts">${groups().map(g => `<button class="o ${w?.group === g ? 'on' : ''}" data-act="setgroup" data-sym="${esc(sym)}" data-v="${esc(g)}">${esc(g)}</button>`).join('')}</div>
+      <button class="o" data-act="addgroup">新建分组再移动</button>
       <button class="o del" data-act="del" data-sym="${esc(sym)}">从自选删除</button><button class="o" data-act="close">取消</button>`, sym + ' 操作');
   },
-  setgroup({ sym, v }) { const w = ME.watchlist.find(x => x.sym === sym); if (w) w.group = v; closeSheet(); saveMe(); watchPage(); },
-  del({ sym }) { ME.watchlist = ME.watchlist.filter(x => x.sym !== sym); closeSheet(); saveMe(); toast(`已删除 ${sym}`); watchPage(); },
+  setgroup({ sym, v }) {
+    commitMe(applyMove(ME, sym, v));
+    closeSheet();
+    watchPage();
+    toast(`已把 ${sym} 移到「${v}」`);
+  },
+  del({ sym }) {
+    const { me, undone } = applyDelStock(ME, sym);
+    if (!undone) return;
+    closeSheet();
+    closeSwipes();
+    commitMe(me);
+    watchPage();
+    toast(`已删除 ${sym}`, { fn: () => { commitMe(applyUndoStock(ME, undone)); watchPage(); toast(`已恢复 ${sym}`); } });
+  },
+  undo() {
+    const u = UNDO; UNDO = null;
+    if (u?.timer) clearTimeout(u.timer);
+    $('.toast')?.remove();
+    u?.fn?.();
+  },
+  addgroup() {
+    sheet(`<h3>新建分组</h3><p class="warn">名字 1 到 8 个字，比如「科技」「分红」。分组和股票都只存在这台手机上。</p>
+      <form data-form="newgroup"><input name="n" maxlength="8" placeholder="分组名称" autocomplete="off" aria-label="分组名称">
+        <div class="sacts"><button type="button" class="ghost" data-act="close">取消</button><button class="primary">创建</button></div></form>`, '新建分组');
+    requestAnimationFrame(() => $('.sheet input')?.focus());
+  },
+  gedit({ v }) {
+    const n = ME.watchlist.filter(w => w.group === v).length;
+    const locked = v === DEF_GROUP;
+    sheet(`<h3>分组「${esc(v)}」</h3><p class="warn">${locked ? '这是默认分组，不能改名或删除。可以把股票移到别的组。' : `里面有 ${n} 只股票。`}</p>
+      ${locked ? '' : `<form data-form="renamegroup"><input type="hidden" name="from" value="${esc(v)}"><input name="n" maxlength="8" value="${esc(v)}" autocomplete="off" aria-label="新的分组名">
+        <div class="sacts"><button class="primary">保存新名字</button></div></form>
+        <button class="o" data-act="gdelask" data-v="${esc(v)}">删除这个分组</button>`}
+      <button class="o" data-act="close">取消</button>`, '管理分组');
+  },
+  gdelask({ v }) {
+    const n = ME.watchlist.filter(w => w.group === v).length;
+    sheet(`<h3>删除「${esc(v)}」？</h3><p class="warn">${n ? `这个分组里有 ${n} 只股票。默认会把它们移到「${DEF_GROUP}」。也可以连同股票一起删掉（可撤销）。` : '这个分组是空的，删除后列表里就不再显示它。'}</p>
+      <button class="o" data-act="gdel" data-v="${esc(v)}" data-with="0">删除分组，股票移到「${DEF_GROUP}」</button>
+      ${n ? `<button class="o del" data-act="gdel" data-v="${esc(v)}" data-with="1">删除分组和里面的股票</button>` : ''}
+      <button class="o" data-act="close">取消</button>`, '确认删除分组');
+  },
+  gdel({ v, with: w }) {
+    const withStocks = w === '1' || w === 'true';
+    const prev = { watchlist: ME.watchlist.map(x => ({ ...x })), groups: ME.groups.slice() };
+    const r = applyDelGroup(ME, v, withStocks);
+    if (r.err) return toast(r.err);
+    if (ui.group === v) ui.group = '全部';
+    closeSheet();
+    commitMe(r.me);
+    saveUi();
+    watchPage();
+    const msg = withStocks && r.moved.length ? `已删除「${v}」和 ${r.moved.length} 只股票` : `已删除「${v}」${r.moved.length ? `，${r.moved.length} 只股票已移到「${DEF_GROUP}」` : ''}`;
+    toast(msg, { fn: () => { commitMe(prev); watchPage(); toast('已撤销'); } });
+  },
   star({ sym }, btn) {
     const inW = ME.watchlist.some(w => w.sym === sym);
-    ME.watchlist = inW ? ME.watchlist.filter(w => w.sym !== sym) : [{ sym, group: '观察' }, ...ME.watchlist];
-    saveMe();
-    btn.classList.toggle('on', !inW);
-    btn.setAttribute('aria-pressed', !inW);
-    btn.innerHTML = starLabel(!inW);
-    toast(inW ? `已从自选移除 ${sym.replace('^', '')}` : `已加入自选 ${sym.replace('^', '')}`);
+    const name = sym.replace('^', '');
+    if (inW) {
+      const { me, undone } = applyDelStock(ME, sym);
+      commitMe(me);
+      btn.classList.remove('on'); btn.setAttribute('aria-pressed', 'false'); btn.innerHTML = starLabel(false);
+      toast(`已从自选移除 ${name}`, { fn: () => { commitMe(applyUndoStock(ME, undone)); btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); btn.innerHTML = starLabel(true); toast(`已恢复 ${name}`); } });
+    } else {
+      commitMe({ ...ME, watchlist: [{ sym, group: DEF_GROUP }, ...ME.watchlist] });
+      btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); btn.innerHTML = starLabel(true);
+      toast(`已加入自选 ${name}`);
+    }
   },
   srng({ v }, btn) {
     ui.srng = v; saveUi();
@@ -1845,7 +2007,7 @@ const ACT = {
 // ---------- 首次访问 3 步引导（看完/跳过后 localStorage.tour 记住；设置里可重新打开）----------
 const WIDE = matchMedia('(min-width:768px)');
 const TSTEPS = [
-  ['怎么添加股票', () => '打开「自选」，在输入框里输入股票代码（比如 TSLA），点「加入」，它就会出现在下面的列表里。', () => $('.search input'), '#/watch'],
+  ['怎么添加股票', () => '打开「自选」，输入股票代码（比如 TSLA），点「加入」。想删掉或换分组，点右上角「编辑」，或在卡片上向左滑。也可以自己新建分组。自选只保存在这台手机上。', () => $('.search input'), '#/watch'],
   ['怎么看图表', () => `在「自选」里点开任意一只股票，${HOVER ? '鼠标移到走势图上' : '手指按住走势图左右拖动'}，就能看到每一天的价格；${HOVER ? '按住 Ctrl/⌘ 滚轮' : '双指'}可以放大缩小；打开「对比大盘」能看它和纳指、标普谁涨得多。大数字始终是今天的涨跌。`, () => $('.card[data-go],.srange'), '#/watch'],
   ['怎么看板块', () => `点${WIDE.matches ? '顶栏' : '底部'}的「板块」，看各行业今天谁涨谁跌；也可以回「首页」，点彩色方块直接进入该板块。`, () => [...document.querySelectorAll('[data-nav="sectors"]')].find(e => e.offsetParent)],
 ];
@@ -1888,6 +2050,24 @@ function tourEnd() {
 }
 
 const FORMS = {
+  newgroup(f) {
+    const r = applyAddGroup(ME, f.n.value);
+    if (r.err) return toast(r.err);
+    commitMe(r.me);
+    ui.group = r.group; saveUi();
+    closeSheet();
+    watchPage();
+    toast(`已创建「${r.group}」，新加入的股票会进这一组`);
+  },
+  renamegroup(f) {
+    const r = applyRenameGroup(ME, f.from.value, f.n.value);
+    if (r.err) return toast(r.err);
+    if (ui.group === f.from.value) ui.group = r.group;
+    commitMe(r.me); saveUi();
+    closeSheet();
+    watchPage();
+    toast(`分组已改名为「${r.group}」`);
+  },
   async add(f) {
     const s = f.q.value.trim().toUpperCase();
     if (!s) return;
@@ -1897,7 +2077,7 @@ const FORMS = {
     try { await loadQuotes([s]); } catch (e) { toast(e.message); }
     btn.disabled = false; btn.textContent = '加入';
     if (!Q[s]) return toast(`找不到 ${s} 的行情`);
-    ME.watchlist.unshift({ sym: s, group: ui.group === '全部' ? '观察' : ui.group });
+    ME.watchlist.unshift({ sym: s, group: ui.group === '全部' || !groups().includes(ui.group) ? DEF_GROUP : ui.group });
     saveMe();
     toast(`已加入 ${s}`);
     watchPage();
@@ -1905,15 +2085,69 @@ const FORMS = {
 };
 
 document.addEventListener('click', e => {
+  if (SW.suppress) { SW.suppress = false; if (!e.target.closest('[data-act]')) { e.preventDefault(); e.stopPropagation(); return; } }
   const a = e.target.closest('[data-act]');
   if (a) { e.preventDefault(); e.stopPropagation(); return ACT[a.dataset.act]?.(a.dataset, a); }
+  const open = e.target.closest('.swrow.open');
+  if (open && !e.target.closest('.swdel')) { closeSwipes(); return; }
   const g = e.target.closest('[data-go]');
   if (g) location.hash = g.dataset.go;
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.matches?.('[data-go]')) location.hash = e.target.dataset.go;
-  if (e.key === 'Escape') { closeSheet(); tourEnd(); }
+  if (e.key === 'Escape') { closeSheet(); closeSwipes(); if (EDIT) { EDIT = false; watchPage(); return; } tourEnd(); }
 });
+
+function closeSwipes(except) {
+  document.querySelectorAll('.swrow.open, .swrow.drag').forEach(el => {
+    if (el === except) return;
+    el.classList.remove('open', 'drag');
+    const c = el.querySelector('.card'); if (c) c.style.transform = '';
+  });
+}
+const SW = { row: null, x: 0, y: 0, dx: 0, axis: '', t: 0, lp: 0, suppress: false };
+function swRow(e) { return e.target.closest?.('#list .swrow'); }
+function swEnd(open) {
+  const row = SW.row; if (!row) return;
+  const card = row.querySelector('.card');
+  row.classList.remove('drag');
+  if (open) { closeSwipes(row); row.classList.add('open'); if (card) card.style.transform = 'translateX(-88px)'; }
+  else { row.classList.remove('open'); if (card) card.style.transform = ''; }
+  SW.row = null; SW.axis = '';
+}
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  const row = swRow(e);
+  if (!row || e.target.closest('[data-act]')) return;
+  SW.row = row; SW.x = e.clientX; SW.y = e.clientY; SW.dx = 0; SW.axis = ''; SW.t = Date.now();
+  clearTimeout(SW.lp);
+  SW.lp = setTimeout(() => { // 长按进入编辑，避免误点进详情
+    if (SW.row !== row || SW.axis === 'x') return;
+    SW.row = null;
+    SW.suppress = true; if (!EDIT) { EDIT = true; watchPage(); toast('已进入编辑，可以删除或改分组'); }
+  }, 520);
+}, { passive: true });
+document.addEventListener('pointermove', e => {
+  if (!SW.row) return;
+  const dx = e.clientX - SW.x, dy = e.clientY - SW.y;
+  if (!SW.axis && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+    SW.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    clearTimeout(SW.lp);
+    if (SW.axis === 'y') { SW.row = null; return; }
+    closeSwipes(SW.row);
+    SW.row.classList.add('drag');
+  }
+  if (SW.axis !== 'x') return;
+  SW.dx = dx;
+  const card = SW.row.querySelector('.card');
+  if (card) card.style.transform = `translateX(${Math.max(-88, Math.min(0, dx))}px)`;
+}, { passive: true });
+document.addEventListener('pointerup', e => {
+  clearTimeout(SW.lp);
+  if (!SW.row || SW.axis !== 'x') { SW.row = null; SW.axis = ''; return; }
+  SW.suppress = true; swEnd(SW.dx < -48);
+}, { passive: true });
+document.addEventListener('pointercancel', () => { clearTimeout(SW.lp); if (SW.row && SW.axis === 'x') swEnd(false); else { SW.row = null; SW.axis = ''; } }, { passive: true });
 document.addEventListener('submit', e => { e.preventDefault(); FORMS[e.target.dataset.form]?.(e.target); });
 // 横向滚动条滑到最右时去掉渐隐提示（scroll 不冒泡，用捕获）
 document.addEventListener('scroll', e => {
