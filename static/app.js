@@ -662,7 +662,7 @@ async function detail(sym, tab) {
     const nm = (SECT || cget('sectors', Infinity)?.v)?.sectors?.flatMap(x => x.list).find(x => x.s === sym)?.n; // 名称：名单里自带，立刻显示
     if (nm) $('#dname').textContent = nm;
     if (Q[sym]) quickHero(me, Q[sym]); // 列表里已有报价：先出名称/大价格/涨跌，其余骨架
-    else fetchQ([sym]).then(l => live() && !me.d && l[0] && quickHero(me, l[0])).catch(() => {}); // 没有就先要一条轻量报价（比详情快）
+    else setTimeout(() => live() && !me.d && fetchQ([sym]).then(l => live() && !me.d && l[0] && quickHero(me, l[0])).catch(() => {}), 700); // 详情 0.7 秒还没回来，才补要一条轻量报价（同时发会和详情抢服务器 CPU）
     // 超过 3 秒：温和提示服务器在醒，带已等秒数
     me.wk = setTimeout(() => {
       if (!live() || me.d) return;
@@ -739,8 +739,10 @@ document.addEventListener('load', noLogo, true);
 
 // ---------- 最近相关新闻：只在打开详情页时请求 1 次（不进后台预取），缓存 15 分钟；失败或为空整节隐藏 ----------
 function loadNews(me, live) {
-  swr('news:' + me.sym, () => api('/api/news?s=' + enc(me.sym), 1), { fresh: 15 * 60e3, maxAge: 6 * 3600e3, live, onData: v => drawNews(me, v) })
+  const go = () => swr('news:' + me.sym, () => api('/api/news?s=' + enc(me.sym), 1), { fresh: 15 * 60e3, maxAge: 6 * 3600e3, live, onData: v => drawNews(me, v) })
     .catch(() => { const el = $('#news'); if (live() && el?.classList.contains('ld')) el.hidden = true; }); // 已显示缓存就留着
+  if (cget('news:' + me.sym, 6 * 3600e3)) return go(); // 有缓存：立刻显示（并按需后台更新）
+  let n = 0; const w = () => { if (!live()) return; if (me.d || ++n > 20) return go(); setTimeout(w, 200); }; w(); // 没缓存：等主内容画完再要新闻，不和详情抢服务器
 }
 function drawNews(me, v) {
   const el = $('#news'); if (!el || CUR !== me) return;
@@ -771,12 +773,12 @@ function shareCard(me) {
   // 顶部：smartpanda 品牌熊猫（与顶栏、favicon 同一个 SVG 路径）放在浅色圆角底上 + Panda 看盘 + 新加坡时间
   const T = 76, TX = X0, TY = 52, pd = document.querySelector('#pandamark path')?.getAttribute('d');
   g.beginPath(); g.roundRect ? g.roundRect(TX, TY, T, T, 22) : g.rect(TX, TY, T, T); g.fillStyle = '#fbfbf9'; g.fill();
-  if (pd) { g.save(); g.translate(TX + T / 2, TY + T / 2); const k = 52 / 418; g.scale(k, k); g.translate(-(28 + 209), -(58 + 177)); g.fillStyle = '#0c0f13'; g.fill(new Path2D(pd), 'evenodd'); g.restore(); }
+  if (pd) { g.save(); g.translate(TX + T / 2, TY + T / 2); const k = 54 / 395.95; g.scale(k, k); g.translate(-236.37, -239.0); /* 路径真实包围盒中心，水平垂直都居中 */ g.fillStyle = '#0c0f13'; g.fill(new Path2D(pd), 'evenodd'); g.restore(); }
   const C = (x, y, r, f) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = f; g.fill(); };
-  const lx = X0 + T + 20, lw = txt('Panda ', lx, 112, `700 44px ${SANS}`, '#f5f8f6');
-  txt('看盘', lx + lw, 112, `600 44px ${SANS}`, '#7fd0a6');
+  const lx = X0 + T + 20, lw = txt('Panda ', lx, 106, `700 44px ${SANS}`, '#f5f8f6'); // 基线 = 图标中心 y(90) + 字高一半
+  txt('看盘', lx + lw, 106, `600 44px ${SANS}`, '#7fd0a6');
   const now = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Singapore', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-  txt(`${now} 新加坡时间`, X1, 110, `400 26px ${SANS}`, '#9aa9a1', 'right');
+  txt(`${now} 新加坡时间`, X1, 100, `400 26px ${SANS}`, '#9aa9a1', 'right');
   // 代码 + 公司名
   const sym = me.sym.replace('^', ''), name = d.name && d.name !== me.sym ? d.name : '';
   txt(fit(sym, `800 104px ${SANS}`, X1 - X0), X0, 300, `800 104px ${SANS}`, '#f5f8f6');
@@ -1659,6 +1661,12 @@ Promise.race([cacheBoot(), new Promise(r => setTimeout(r, 800))]).then(() => {
 // Service Worker：页面壳子网络优先（3 秒超时用缓存），带版本号的 JS 缓存优先；新版本 skipWaiting + clients.claim 立刻接管
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => { // 页面壳子先用缓存秒开；后台发现服务器上是新版本时给个小提示
+    if (e.data?.type !== 'shell-updated' || $('.newv')) return;
+    try { if (performance.now() < 6000 && !sessionStorage.upr) { sessionStorage.upr = 1; return location.reload(); } } catch {} // 刚打开 6 秒内发现新版：静默刷新一次直接用新版
+    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'newv', textContent: '有新版本，点这里刷新' });
+    b.onclick = () => location.reload(); document.body.append(b);
+  });
 }
 
 // 顶栏：滚动后出现发丝线和阴影（玻璃层与内容分开）

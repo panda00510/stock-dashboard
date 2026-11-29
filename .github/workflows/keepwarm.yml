@@ -1,12 +1,11 @@
 # 保活：Render 免费实例闲置 ~15 分钟会休眠，冷启动要几十秒。
-# 每 10 分钟请求一次 /api/quotes，让美股交易时段（新加坡时间 20:00–05:00）实例保持热。
-# 私有仓库每月只有 2000 免费 Actions 分钟，每次运行按 1 分钟计：
-#   54 次/天 × 30 天 ≈ 1620 分钟，在额度内。要全天保活（约 4320 分钟/月）需要把仓库改公开或升级套餐。
-# GitHub 的定时任务偶尔会延迟几分钟，所以间隔取 10 分钟留余量。
+# 仓库已公开，Actions 免费：全天每 5 分钟请求一次接口让实例保持热。
+# 注意：GitHub 的定时任务经常延迟甚至漏跑（实测启用后 2 小时一次都没触发），不可靠；
+# 更稳的做法是再加一个外部定时 ping（cron-job.org / UptimeRobot 免费，5 分钟一次，地址 https://stock.smartpanda.sg/api/secavg）。
 name: keepwarm
 on:
   schedule:
-    - cron: "*/10 * * * *"   # 公开仓库 Actions 免费，全天每 10 分钟保活（Render 免费 750 小时/月够一个服务 24/7）
+    - cron: "*/5 * * * *"   # 公开仓库 Actions 免费，全天每 5 分钟保活（Render 免费 750 小时/月够一个服务 24/7）
   workflow_dispatch: {}
 permissions: {}
 jobs:
@@ -18,4 +17,4 @@ jobs:
         run: |
           curl -fsS --retry 3 --retry-delay 10 --retry-all-errors --max-time 90 \
             -o /dev/null -w "status=%{http_code} time=%{time_total}s\n" \
-            "https://stock.smartpanda.sg/api/quotes?s=SPY"
+            "https://stock.smartpanda.sg/api/secavg"

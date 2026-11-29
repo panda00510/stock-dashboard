@@ -35,6 +35,7 @@ SYM = re.compile(r"^\^?[A-Z0-9][A-Z0-9.\-=]{0,11}$")
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8501"))
 POOL = ThreadPoolExecutor(8)
+DPOOL = ThreadPoolExecutor(6)      # 详情页专用：不和批量报价（板块 20 只）抢线程，用户点开的股票不排队
 print = functools.partial(print, flush=True)  # 后台运行时日志立即可见
 LOCK = threading.Lock()
 
@@ -211,6 +212,32 @@ def r2(x):
     return None if x is None or pd.isna(x) else round(float(x), 4)
 
 
+_RC = {}  # (函数名, 代码) → (parquet 的 mtime, 算好的结果)：同一份缓存数据只算一次（Render 免费版 CPU 很弱，批量报价/详情重复计算很慢）
+
+
+def rcache(fn):
+    def w(t):
+        f = CACHE / f"{t}.parquet"
+        try:
+            m = f.stat().st_mtime
+        except OSError:
+            m = 0
+        hit = _RC.get((fn.__name__, t))
+        if hit and m and hit[0] == m and time.time() - m < TTL:
+            return hit[1]
+        v = fn(t)
+        try:
+            m2 = f.stat().st_mtime
+        except OSError:
+            m2 = 0
+        if v is not None and m2:
+            _RC[(fn.__name__, t)] = (m2, v)
+        return v
+    w.__name__ = fn.__name__
+    return w
+
+
+@rcache
 def quote(t: str):
     df, ts, stale = load(t)
     if df.empty:
@@ -231,6 +258,7 @@ def quote(t: str):
     }
 
 
+@rcache
 def history(t: str):
     df, ts, stale = load(t)
     if df.empty:
@@ -257,8 +285,8 @@ def detail(t: str):
             return f.result(wait)
         except Exception:
             return None
-    fs = {k: POOL.submit(fn, t) for k, fn in (("quote", quote), ("info", fundamentals), ("hist", history))}
-    mk = [POOL.submit(quote, m) for m in ("QQQ", "VOO") if m != t]
+    fs = {k: DPOOL.submit(fn, t) for k, fn in (("quote", quote), ("info", fundamentals), ("hist", history))}
+    mk = [DPOOL.submit(quote, m) for m in ("QQQ", "VOO") if m != t]
     out = {"sym": t, **{k: get(f, 1.5 if k == "info" else None) for k, f in fs.items()}, "mkt": [x for x in map(get, mk) if x]}
     return out if out["quote"] or out["hist"] else None
 
@@ -368,7 +396,9 @@ def file_meta(f: Path, versioned=False):
     sw.js 必须 no-cache（Service Worker 要能随时更新），并允许根作用域。"""
     ctype = ("application/javascript; charset=utf-8" if f.suffix == ".js" else "application/manifest+json" if f.suffix == ".webmanifest"
              else mimetypes.guess_type(f.name)[0] or "application/octet-stream")
-    cache = "public, max-age=31536000, immutable" if versioned and f.suffix == ".js" and f.name != "sw.js" else "public, max-age=604800" if f.name == "lwc.js" else "no-cache"
+    cache = "public, max-age=300, stale-while-revalidate=86400" if f.name in ("sectors.json", "about.json") \
+        else "public, max-age=86400" if f.suffix in (".svg", ".png", ".webmanifest") \
+        else "public, max-age=31536000, immutable" if versioned and f.suffix == ".js" and f.name != "sw.js" else "public, max-age=604800" if f.name == "lwc.js" else "no-cache"
     return ctype, cache, [("Service-Worker-Allowed", "/")] if f.name == "sw.js" else []
 
 
@@ -494,7 +524,7 @@ def warmer():
     while True:
         if first_round or time.time() - LAST_HIT[0] < 900:
             t0 = time.time()
-            list(pool.map(lambda t: load(t), warm_list()))
+            list(pool.map(lambda t: (load(t), quote(t), history(t)), warm_list()))  # 连算好的报价/日线 JSON 一起预热
             list(pool.map(fundamentals, warm_list()))  # 基本面（市盈率等）也预热：Yahoo 慢，单独排在行情之后
             print(f"预热一轮完成：{len(warm_list())} 只，用时 {time.time() - t0:.0f}s")
             first_round = False
