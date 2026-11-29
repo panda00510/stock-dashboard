@@ -45,7 +45,7 @@ const MQL = matchMedia('(prefers-color-scheme: light)');
 const themePref = () => { try { const t = localStorage.theme; return t === 'light' || t === 'dark' ? t : 'auto'; } catch { return 'auto'; } };
 const isLight = () => document.documentElement.dataset.theme === 'light';
 const cv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim(); // 读 CSS 变量（图表颜色）
-const PAL = { dark: ['#2ebd85', '#f6465d'], light: ['#06704a', '#c4213a'] }; // 浅色下同样的绿/红，只是更深（白底对比度 ≥4.5）
+const PAL = { dark: ['#2ebd85', '#f25569'], light: ['#0c7a52', '#c6283d'] }; // 浅色下同样的绿/红，只是更深（米白底对比度 ≥4.5）
 const colors = (t = isLight() ? 'light' : 'dark') => ME?.color === 'cn' ? [PAL[t][1], PAL[t][0]] : PAL[t]; // [涨, 跌]
 function applyColors() { const [u, d] = colors(), st = document.documentElement.style; st.setProperty('--up', u); st.setProperty('--dn', d); }
 function applyTheme() {
@@ -413,11 +413,20 @@ function home() {
   loadSect().then(() => { if (nav === NAV) { drawMkt(); fillSec(); } }, () => nav === NAV && drawMkt()); // 有缓存时 SECT 同步就有了
   const counts = g => g === '全部' ? ME.watchlist.length : ME.watchlist.filter(w => w.group === g).length;
   shell('home', `
-    <section class="box mkt" id="mkt" aria-label="今日市场"></section>
-    <nav class="heat" id="heat" aria-label="板块热力图：各板块今天平均涨跌"></nav><p class="hnote">颜色越深，涨跌越多 · 每个板块取市值前 20 平均 · 点色块看板块</p>
-    <form class="search" data-form="add"><label class="sbox">${ICON.search}<input name="q" placeholder="输入代码加入自选，如 TSLA" autocomplete="off" autocapitalize="characters" enterkeyhint="go" aria-label="股票代码"></label>
+    <div class="hgrid">
+      <div class="hleft">
+        <section class="box mkt" id="mkt" aria-label="今日市场"></section>
+        <div class="strip" id="strip"></div>
+      </div>
+      <section class="box heatcard" aria-label="行业热力图">
+        <div class="hh"><b>行业热力图</b><span>点色块看板块明细</span></div>
+        <nav class="heat" id="heat" aria-label="板块热力图：各板块今天平均涨跌"></nav>
+        <p class="hnote">颜色越深涨跌越多 · 各板块取市值前 20 平均</p>
+      </section>
+    </div>
+    <div class="shd"><h2>我的自选</h2><span>点任意股票看走势与白话解读</span></div>
+    <form class="search" data-form="add"><label class="sbox">${ICON.search}<input name="q" placeholder="输入代码加入自选，如 TSLA、AAPL" autocomplete="off" autocapitalize="characters" enterkeyhint="go" aria-label="股票代码"></label>
       <button class="primary">加入</button></form>
-    <div class="strip" id="strip"></div>
     <div class="bar"><div class="scroll" role="group" aria-label="分组筛选">${['全部', ...GROUPS].map(g => { const n = counts(g);
       return `<button class="chip ${ui.group === g ? 'on' : ''} ${n ? '' : 'zero'}" data-act="group" data-v="${g}" aria-pressed="${ui.group === g}">${g}${n ? `<span>${n}</span>` : ''}</button>`; }).join('')}</div>
       <div class="seg2" role="group" aria-label="显示方式"><button data-act="view" data-v="card" class="${ui.view === 'card' ? 'on' : ''}" aria-pressed="${ui.view === 'card'}">${ICON.grid}卡片</button><button data-act="view" data-v="table" class="${ui.view === 'table' ? 'on' : ''}" aria-pressed="${ui.view === 'table'}">${ICON.list}表格</button></div></div>
@@ -551,7 +560,7 @@ function table(list) {
       const q = Q[w.sym] || {};
       return `<tr data-go="#/s/${enc(w.sym)}" tabindex="0"><td><b>${esc(w.sym)}</b>${q.name ? `<div class="nm" style="max-width:130px">${esc(q.name)}</div>` : ''}</td>
         <td class="mono">${o(q.price, f2)}</td><td class="mono ${cls(q.pct)}">${o(q.pct, sp)}</td><td class="mono ${cls(q.m1)}">${o(q.m1, sp)}</td>
-        <td class="mono ${heat(q.rsi)}">${o(q.rsi, x => nf(x, 0))}</td><td class="mono">${o(q.pos52, x => nf(x, 0) + '%')}</td><td>${w.group}</td></tr>`;
+        <td class="mono ${heat(q.rsi)}">${o(q.rsi, x => nf(x, 0))}</td><td class="mono">${o(q.pos52, x => nf(x, 0) + '%')}</td><td><span class="pill" style="margin:0">${w.group}</span></td></tr>`;
     }).join('')}</tbody></table></div><div class="note">点列头排序；左右滑动看更多列。冷热度 70 以上偏热、30 以下偏冷。</div>`;
 }
 
@@ -613,7 +622,7 @@ function heroHtml(d, F) {
   const v = [F.m1 != null && `近 1 个月${F.m1 >= 0 ? '涨' : '跌'}了 ${nf(Math.abs(F.m1), 1)}%`, F.pos != null && posWord(F.pos)].filter(Boolean);
   return `${heroTop(d.c[i], d.chg[i], d.pct[i])}
     ${v.length ? `<div class="verdict">${v.join('，')}。</div>` : ''}
-    <div class="sub">最新交易日 ${esc(d.d[i])}（美股日期）· 更新于 ${sgt(d.ts)} 新加坡时间 · 免费延迟数据${d.stale ? ' · <span class="dn">拉取失败，显示旧缓存</span>' : ''}</div>`;
+    <div class="sub">最新交易日 ${esc(d.d[i])}（美股日期）· 更新于 ${sgt(d.ts)} 新加坡时间 · 免费延迟数据${d.stale ? ' · <span class="err-tx">拉取失败，显示旧缓存</span>' : ''}</div>`;
 }
 
 const skHero = `<div class="skl">${sk('170px', 48)}${sk('150px', 24)}${sk('85%', 16)}${sk('60%', 12)}</div>`;
@@ -982,7 +991,7 @@ async function drawSimple(keep) {
   });
   if (shown == null) wrap.classList.add('loading'); // 没缓存：旧图半透明 + 顶部细条，不清空成骨架
   try { await p; } catch (e) {
-    if (live() && shown == null) { wrap.classList.remove('loading'); $('#rsum').innerHTML = `<span class="dn">${esc(e.message)}</span><button class="small" data-act="sretry">重试</button>`; }
+    if (live() && shown == null) { wrap.classList.remove('loading'); $('#rsum').innerHTML = `<span class="err-tx">${esc(e.message)}</span><button class="small" data-act="sretry">重试</button>`; }
   }
 }
 async function drawS(me, r, s, keep, live) {
@@ -1388,7 +1397,7 @@ function drawTab() {
 async function drawCmp() {
   const tab = CUR;
   let all;
-  try { all = await Promise.all([tab.sym, ...tab.cmp].map(s => loadHist(s))); } catch (e) { if (CUR === tab) $('#lg3') && ($('#lg3').innerHTML = `<span class="dn">${esc(e.message)}</span>`); return; }
+  try { all = await Promise.all([tab.sym, ...tab.cmp].map(s => loadHist(s))); } catch (e) { if (CUR === tab) $('#lg3') && ($('#lg3').innerHTML = `<span class="err-tx">${esc(e.message)}</span>`); return; }
   if (CUR !== tab || tab.tab !== 'cmp' || !$('#sub')) return;
   drop('sub');
   $('#sub').parentNode.classList.remove('loading');
@@ -1445,7 +1454,7 @@ function drawSectors(st) {
   const ps = rows.map(r => r.q?.pct).filter(ok), avg = ps.reduce((s, x) => s + x, 0) / (ps.length || 1);
   const up = ps.filter(x => x > 0).length, dn = ps.filter(x => x < 0).length;
   const sum = ps.length ? `<div class="secsum box"><div><div class="l">${esc(sec.cn)}板块今天（前 20 平均）</div><div class="big mono ${cls(avg)}">${arrow(avg)} ${sp(avg)}</div></div>
-      <div class="cnt"><b class="up mono">${up}</b> 涨 · <b class="dn mono">${dn}</b> 跌</div>
+      <div class="cnt"><span><b class="up mono">${up}</b> 涨</span><span><b class="dn mono">${dn}</b> 跌</span></div>
       <span class="ud" aria-hidden="true"><i style="width:${up / ps.length * 100}%"></i><em style="width:${dn / ps.length * 100}%"></em></span></div>`
     : st === 'loading' ? skSecSum : st instanceof Error ? errBox(st) : '';
   const right = r => r.q ? `<span class="rpx mono" data-pk="r:${esc(r.s)}">${f2(r.q.price)}</span>${ok(r.q.pct) ? `<span class="badge ${cls(r.q.pct)}">${sp(r.q.pct)}</span>` : '<span></span>'}`
