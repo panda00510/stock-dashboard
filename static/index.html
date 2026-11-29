@@ -466,8 +466,9 @@ main.enter{animation:pageIn .28s var(--ease)}
 }
 .search input::placeholder{text-transform:none;color:var(--mute)}
 .search input:focus{border-color:var(--accent2);box-shadow:0 0 0 4px var(--accent-soft)}
-.bar{display:flex;align-items:center;gap:10px;margin-bottom:14px}
-.bar .scroll{flex:1;min-width:0;padding:2px 0}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-bottom:14px}
+.bar .scroll{flex:1 1 100%;min-width:0;padding:2px 0}
+.bar .seg2{margin-left:auto}
 
 /* 自选卡片 */
 .cards{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}

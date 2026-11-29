@@ -1813,6 +1813,7 @@ function drawSectors(st) {
 // ---------- 交互 ----------
 function sheet(html, label) {
   closeSheet();
+  $('.toast')?.remove(); // 避免提示条盖住弹层上的按钮
   const bg = document.createElement('div');
   bg.className = 'sheet-bg';
   bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(label)}">${html}</div>`;
