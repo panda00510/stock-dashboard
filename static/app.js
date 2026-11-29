@@ -663,9 +663,9 @@ function sectorQuotes() { // 本地已有、且与 QQQ 同一交易日的板块�
   return out;
 }
 function drawHomeFromQ() {
-  if (HOMEB && (HOMEB.n >= 50 || !SECT)) return drawHomeBoard(HOMEB); // 服务端榜更齐时以它为准
   const rows = sectorQuotes();
-  if (!rows.length) return;
+  if (HOMEB && (HOMEB.n || 0) >= rows.length) return drawHomeBoard(HOMEB); // 服务端榜更齐（或一样齐）时以它为准
+  if (!rows.length) return HOMEB && drawHomeBoard(HOMEB);
   rows.sort((a, b) => b.pct - a.pct);
   drawHomeBoard({
     date: Q.QQQ?.date, n: rows.length,
