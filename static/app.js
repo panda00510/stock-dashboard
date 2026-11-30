@@ -525,7 +525,7 @@ function home() {
   const nav = NAV;
   loadSect().then(() => { if (nav === NAV) { drawMkt(); fillSec(); } }, () => nav === NAV && drawMkt()); // 有缓存时 SECT 同步就有了
   shell('home', `
-    <div class="hgrid">
+    <div class="hgrid" id="hmore">
       <div class="hleft">
         <section class="box mkt" id="mkt" aria-label="今日市场"></section>
         <div class="strip" id="strip"></div>
@@ -535,8 +535,6 @@ function home() {
         <nav class="heat" id="heat" aria-label="板块热力图：各板块今天平均涨跌"></nav>
         <p class="hnote">颜色越深涨跌越多 · 各板块取市值前 20 平均</p>
       </section>
-    </div>
-    <div class="hmore" id="hmore">
       <section class="box sess" id="sess" aria-label="美股交易时间"></section>
       <section class="box tip" id="tip" aria-label="小知识"></section>
       <section class="box movers" id="movers" hidden></section>

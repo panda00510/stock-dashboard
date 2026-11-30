@@ -213,11 +213,11 @@ svg{flex:none}
   border-bottom:1px solid transparent;transition:border-color .22s,box-shadow .22s;
 }
 .top.scrolled{border-bottom-color:var(--line);box-shadow:0 10px 26px -20px rgba(0,0,0,.45)}
-.logo{display:flex;align-items:center;gap:10px;height:44px;white-space:nowrap;font-weight:700;font-size:18px;letter-spacing:-.015em;color:var(--hi)}
-.logo .lm{display:grid;place-items:center;width:28px;height:28px;flex:none}
-.logo .lm svg{display:block;width:28px;height:28px;fill:currentColor}
-.logo .wm{line-height:1;padding-bottom:1px}
-.logo .wm i{font-style:normal;font-weight:600;color:var(--accent2);margin-left:2px}
+.logo{display:flex;align-items:center;gap:8px;height:44px;white-space:nowrap;font-weight:700;font-size:18px;letter-spacing:-.02em;color:var(--hi)}
+.logo .lm{display:grid;place-items:center;width:36px;height:30px;flex:none;line-height:0}
+.logo .lm svg{display:block;width:36px;height:30px;fill:currentColor;overflow:visible}
+.logo .wm{line-height:1;transform:translateY(.5px)}
+.logo .wm i{font-style:normal;font-weight:600;color:var(--accent2);margin-left:3px}
 .topnav{display:none;gap:4px;margin-left:18px;padding:4px;border-radius:999px;background:var(--card2);border:1px solid var(--line)}
 .topnav a{display:flex;align-items:center;height:34px;padding:0 14px;border-radius:999px;color:var(--mute);font-size:14px;font-weight:600;transition:background-color .18s,color .18s,box-shadow .18s}
 .topnav a:hover{color:var(--hi)}
@@ -346,16 +346,27 @@ main.enter{animation:pageIn .28s var(--ease)}
 .empty-st .acts{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:14px}
 .empty-st svg{color:var(--ember);filter:drop-shadow(0 6px 14px var(--ember-soft))}
 
-/* ===== 首页：概览双栏（桌面）+ 舒展自选流 ===== */
+/* ===== 首页：桌面共用双栏（同一套轨道，行内等高） ===== */
 .hgrid{display:grid;gap:14px;margin-bottom:16px;min-width:0}
-@media(min-width:960px){
-  .hgrid{grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);gap:16px;align-items:start}
-}
+.hgrid > *{min-width:0}
 .hleft{display:grid;gap:12px;align-content:start;min-width:0}
+@media(min-width:960px){
+  .hgrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:stretch;margin-bottom:0}
+  .hleft{display:flex;flex-direction:column;gap:12px;height:100%;min-height:0}
+  .hleft .mkt{flex:1 1 auto}
+  .hleft .mkt .mtags{margin-top:auto}
+  .hleft .strip{flex:none}
+  .heatcard{height:100%}
+  .hgrid .news{grid-column:1/-1}
+  .sess,.tip,.movers,.mag7{height:100%}
+  .sess,.tip{justify-content:center}
+  .movers,.mag7{display:flex;flex-direction:column}
+  .movers .fine,.mag7 .fine{margin-top:auto}
+}
 
 /* 今日市场一句话 */
 .mkt{
-  position:relative;overflow:hidden;min-height:132px;padding:18px 20px;
+  position:relative;overflow:hidden;display:flex;flex-direction:column;min-height:132px;padding:18px 20px;
   background:linear-gradient(150deg,var(--hl1),var(--card) 72%);
   border-color:var(--hlb);
 }
@@ -388,7 +399,7 @@ main.enter{animation:pageIn .28s var(--ease)}
 .heatcard .hh b{font-size:15px;font-weight:700;color:var(--hi)}
 .heatcard .hh span{font-size:12px;color:var(--mute)}
 .heat{position:relative;display:block;aspect-ratio:1/.76;min-height:220px;max-height:360px;border-radius:14px;overflow:hidden;background:var(--card2);min-width:0}
-@media(min-width:960px){.heat{flex:1;aspect-ratio:auto;width:100%;min-height:320px;height:380px;max-height:400px}}
+@media(min-width:960px){.heat{flex:1;aspect-ratio:auto;width:100%;min-height:320px;height:auto;max-height:none}}
 .heat a{
   position:absolute;display:flex;flex-direction:column;justify-content:flex-end;
   min-height:0;padding:10px 11px;border:2px solid var(--card);background-clip:padding-box;
@@ -411,18 +422,13 @@ main.enter{animation:pageIn .28s var(--ease)}
 @media(hover:hover){.heat a:hover{filter:brightness(1.09);z-index:1}}
 .hnote{margin:8px 4px 0;font-size:12px;color:var(--mute)}
 
-/* 首页下方：交易时段、小知识、涨跌榜、七巨头、新闻 */
-.hmore{display:grid;gap:12px;margin:-6px 0 0;min-width:0}
-.hmore > *{min-width:0}
+/* 首页下方卡片（与上方共用 .hgrid 轨道） */
 .movers .cols,.movers .cols > *,.mv,.mv .nm{min-width:0}
-@media(min-width:960px){
-  .hmore{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:16px;align-items:start}
-  .hmore .news{grid-column:1/-1}
-}
-.hmore .hh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:0 0 8px;min-width:0}
-.hmore .hh b{font-size:15px;font-weight:700;color:var(--hi);min-width:0}
-.hmore .hh span{font-size:12px;color:var(--mute);font-weight:500;text-align:right;flex:none}
-.sess,.tip{padding:14px 16px}
+.hgrid .hh,.tip .hh,.movers .hh,.mag7 .hh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:0 0 8px;min-width:0}
+.hgrid .hh b,.tip .hh b,.movers .hh b,.mag7 .hh b{font-size:15px;font-weight:700;color:var(--hi);min-width:0}
+.hgrid .hh span,.tip .hh span,.movers .hh span,.mag7 .hh span{font-size:12px;color:var(--mute);font-weight:500;text-align:right;flex:none}
+.heatcard .hh{margin:0 4px 10px}
+.sess,.tip{display:flex;flex-direction:column;padding:14px 16px}
 .sess-row{display:flex;gap:12px;align-items:flex-start}
 .sess-dot{flex:none;width:10px;height:10px;margin-top:6px;border-radius:50%;background:var(--mute);box-shadow:0 0 0 4px color-mix(in srgb,var(--mute) 22%,transparent)}
 .sess-dot.on{background:var(--up);box-shadow:0 0 0 4px color-mix(in srgb,var(--up) 22%,transparent)}
@@ -453,7 +459,7 @@ main.enter{animation:pageIn .28s var(--ease)}
 .mg .px{text-align:right;white-space:nowrap}
 .mg .px b{display:block;font-size:13.5px;font-weight:700;color:var(--hi);font-variant-numeric:tabular-nums}
 .mg .px span{display:block;font-size:12px;font-weight:650}
-.hmore .fine{margin:8px 0 0;padding-top:8px;overflow-wrap:anywhere}
+.hgrid .fine,.movers .fine,.mag7 .fine,.news .fine{margin:8px 0 0;padding-top:8px;overflow-wrap:anywhere}
 
 /* 搜索栏与自选区 */
 .search{display:flex;gap:8px;margin-bottom:14px}
@@ -820,7 +826,7 @@ tbody tr:hover td{background:var(--card-hi)}
     <path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg></button>
 </header>
 <main id="main">
-  <div class="hgrid">
+  <div class="hgrid" id="hmore">
     <div class="hleft">
       <div class="sk" style="height:142px;border-radius:20px"></div>
       <div class="strip"><i class="sk" style="height:82px;border-radius:20px"></i><i class="sk" style="height:82px;border-radius:20px"></i><i class="sk" style="height:82px;border-radius:20px"></i></div>
