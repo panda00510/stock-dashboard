@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlparse
 import pandas as pd
 import yfinance as yf
 
-from calc import add_cols, clean, macd, pos52, rsi_series
+from calc import add_cols, clean, fill_today, macd, pos52, rsi_series
 
 ROOT = Path(__file__).parent
 DATA = ROOT / "data"
@@ -73,7 +73,14 @@ def _load(t: str):
     if f.exists() and time.time() - f.stat().st_mtime < TTL:
         return pd.read_parquet(f), f.stat().st_mtime, False
     try:
-        raw = yf.Ticker(t).history(period="2y", interval="1d", auto_adjust=False)
+        tk = yf.Ticker(t)
+        raw = tk.history(period="2y", interval="1d", auto_adjust=False)
+        if len(raw) and pd.isna(raw["Close"].iloc[-1]):  # 盘中当天一行为空：用实时价补
+            try:
+                fi = tk.fast_info
+                raw = fill_today(raw, fi["last_price"], fi["open"], fi["day_high"], fi["day_low"])
+            except Exception:
+                pass  # 补不上就照旧丢掉这行，显示上一交易日
         df = clean(raw) if len(raw) else raw
         if df.empty:
             raise ValueError("无数据")

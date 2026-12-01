@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 
-from calc import add_cols, clean, macd, pos52, rsi, rsi_series
+from calc import add_cols, clean, fill_today, macd, pos52, rsi, rsi_series
 
 
 def close(a, b):
@@ -54,6 +54,19 @@ close(pos52(20, 10, 20), 100)
 close(pos52(7, 7, 7), 50)
 
 # 公开接口防滥用：代码白名单正则 + 每 IP 限流
+# 盘中当天一行 OHLC 为空：用实时价补上，不再停在昨收
+nan = float("nan")
+raw = pd.DataFrame({"Open": [10., nan], "High": [11., nan], "Low": [9., nan], "Close": [10., nan], "Volume": [100, 50]},
+                   index=pd.to_datetime(["2026-11-27", "2026-11-30"]))
+f = fill_today(raw, 12.0, 10.5, 12.5, 10.2)
+assert list(f.loc["2026-11-30", ["Open", "High", "Low", "Close"]]) == [10.5, 12.5, 10.2, 12.0]
+assert f.loc["2026-11-30", "Volume"] == 50 and pd.isna(raw["Close"].iloc[-1])  # 不改原表
+f = fill_today(raw, 12.0)  # 开高低缺失时用现价
+assert list(f.iloc[-1][["Open", "High", "Low", "Close"]]) == [12.0] * 4
+close(add_cols(clean(f))["涨跌幅%"].iloc[-1], 20)
+assert fill_today(raw.iloc[:1], 99.0).equals(raw.iloc[:1])  # 最后一行完整时不动
+assert len(clean(fill_today(raw, None))) == 1               # 拿不到实时价：照旧丢掉
+
 import server
 from server import RATE, SYM, allow
 for ok in ("NVDA", "BRK-B", "BRK.B", "^VIX", "EURUSD=X", "SPCX"):

@@ -2,6 +2,22 @@
 import pandas as pd
 
 
+def fill_today(df: pd.DataFrame, px, o=None, h=None, l=None) -> pd.DataFrame:
+    """交易时段 Yahoo 日线的当天一行 OHLC 全是 NaN（只有成交量），clean() 会把它丢掉，
+    页面就一直停在上一交易日。用实时价（fast_info）补上最后一行；缺开/高/低时用现价代替。"""
+    if df.empty or px is None or pd.isna(px) or pd.notna(df["Close"].iloc[-1]):
+        return df
+    df = df.copy()
+    i = df.index[-1]
+    df.loc[i, "Close"] = px
+    if "Adj Close" in df:
+        df.loc[i, "Adj Close"] = px
+    df.loc[i, "Open"] = o if o and pd.notna(o) else px
+    df.loc[i, "High"] = max(px, h) if h and pd.notna(h) else px
+    df.loc[i, "Low"] = min(px, l) if l and pd.notna(l) else px
+    return df
+
+
 def clean(df: pd.DataFrame) -> pd.DataFrame:
     """丢掉 OHLC 全 NaN 的未完成 K 线；日期去时区（美股交易日，不换算）。"""
     df = df.dropna(subset=["Close"]).copy()
