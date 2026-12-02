@@ -4,7 +4,7 @@
 
 ## 结构（v2）
 - `server.py`：标准库 ThreadingHTTPServer；行情拉取/缓存、每 IP 限流、静态文件。无登录、不存用户数据。
-- `calc.py`：纯指标函数（clean / add_cols / rsi_series / macd / pos52），`test_calc.py` 自检；`test_server.py` 后端自检（不联网）。自检要用 `.venv/bin/python`（系统 python3 没装 pandas）。
+- `calc.py`：纯指标函数（clean / add_cols / rsi_series / macd / pos52 / buy_zone），`test_calc.py` 自检；`test_server.py` 后端自检（不联网）。自检要用 `.venv/bin/python`（系统 python3 没装 pandas）。建议买入区 `buy_zone()`：至少 60 个交易日；区间为 min(50日均线, 20日最低价)~max(...)；止损为下限×0.94（低 6%）；数据不足返回 None，界面显示「数据不足」，不编造数字。
 - `static/index.html`（样式）+ `static/app.js`（hash 路由：`#/` 自选、`#/sectors/键` 板块排行、`#/s/代码/标签` 详情；专业页签 daily/ind/cmp）+ `static/sectors.json`（板块名单，tools/refresh_sectors.py 生成）+ `static/about.json`（{代码:{d 官网域名, z 中文简介}}，公司卡片用）+ `static/lwc.js`（Lightweight Charts，勿手改）。
 - `data/`（gitignore）：只有 `cache/`。浏览器 localStorage：`me`（自选/分组/颜色）、`ui`（界面偏好，含 `secr` 最近看过的板块）、`pfr`（上次整轮预取时间）、`theme`（auto/light/dark，原样字符串）；接口数据都在 IndexedDB 缓存层（见下“缓存与预取”）。`static/sw.js`：外壳 Service Worker。
 - 运行：`.venv/bin/python server.py` → http://localhost:8501；`HOST=0.0.0.0` 临时开放局域网；公网经 Cloudflare 隧道 https://stock.smartpanda.sg。

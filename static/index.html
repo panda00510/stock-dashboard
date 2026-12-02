@@ -478,6 +478,28 @@ main.enter{animation:pageIn .28s var(--ease)}
 .bar .chip{padding:0 12px}
 .btools{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}
 
+
+/* 建议买入价：手机 375px 下三列改单列，数字可换行，避免撑出屏幕 */
+.c-buy{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13px;color:var(--mute);padding:10px 6px 0 0;margin-top:10px;border-top:1px solid var(--line);min-width:0;overflow-wrap:anywhere}
+.c-buy b{font-weight:650;color:var(--hi)}
+.buybox{padding:16px;margin-top:12px;min-width:0;overflow:hidden}
+.buybox h3{margin:0;font-size:16px;font-weight:700;color:var(--hi);display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.buybox .by-r{font-size:26px;font-weight:700;letter-spacing:-.02em;color:var(--hi);margin-top:8px;overflow-wrap:anywhere}
+.buybox .by-r small{font-size:13px;font-weight:400;color:var(--mute);margin-left:6px}
+.by-g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.by-g>div{background:var(--card2);border-radius:var(--r2);padding:8px 10px;min-width:0}
+.by-g span{display:block;font-size:12px;color:var(--mute)}
+.by-g b{display:block;font-size:16px;color:var(--hi);margin-top:2px;overflow-wrap:anywhere}
+.by-g i{display:block;font-style:normal;font-size:12px;color:var(--mute);margin-top:2px;overflow-wrap:anywhere}
+.buybox .fine{margin:12px 0 0;font-size:12px;line-height:1.55;color:var(--mute);overflow-wrap:anywhere}
+td.bcell{white-space:nowrap}td.bcell .tg{display:block;width:max-content;margin-top:3px}td.bcell .bs{font-size:12px;color:var(--mute);margin-top:2px}
+@media(max-width:420px){
+  .by-g{grid-template-columns:1fr;gap:6px}
+  .buybox{padding:14px}
+  .buybox .by-r{font-size:22px}
+  td.bcell{white-space:normal}
+}
+
 /* 自选卡片 */
 .cards{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 @media(min-width:700px){.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}}

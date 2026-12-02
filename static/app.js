@@ -855,6 +855,42 @@ function spark(arr, id) { // id 固定（按代码）：同样的数据生成同
     <polyline points="${pts}" fill="none" stroke="${c}" stroke-width="1.75" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
 }
 
+// ---------- 建议买入价：服务端用真实日线算好 q.buy = {lo,hi,stop,ma50,low20,stop_pct}；这里只按现价判断位置 ----------
+// 规则：买入区间 = min(50日均线, 20日最低价) ~ max(两者)；止损 = 买入区下沿再低 6%。现价在区间内或以下为「已在买入区」，高于上沿为「高于买入区 x%」（1 位小数）。
+const BUY_RULE = '买入区间取 50 日均线与近 20 日最低价两者中较低的到较高的；止损价为买入区下限再低 6%。只根据历史日线价格算出，不是预测。仅供参考，不构成投资建议。';
+const BUY_LACK = '历史日线不足 60 个交易日，暂时算不出。仅供参考，不构成投资建议。';
+function buyInfo(q) {
+  const b = q?.buy;
+  if (!b || ![b.lo, b.hi, b.stop, q.price].every(ok)) return null;
+  const px = q.price;
+  if (px <= b.hi) return { b, txt: '已在买入区', tone: px < b.lo ? 'ok' : 'good', d: 0 };
+  const d = (px / b.hi - 1) * 100;
+  // 高出不到 0.05% 时，保留 1 位小数是 0.0%，按已在买入区显示，避免“高于 0.0%”的歧义
+  if (d < 0.05) return { b, txt: '已在买入区', tone: 'good', d: 0 };
+  return { b, txt: `高于买入区 ${nf(d, 1)}%`, tone: d <= 3 ? 'ok' : 'warn', d };
+}
+const buyRange = b => `${f2(b.lo)} – ${f2(b.hi)}`;
+const stopPct = b => (ok(b.stop_pct) ? b.stop_pct : 6);
+function cardBuy(q) {
+  if (!q || !('buy' in q)) return ''; // 旧缓存里的报价还没有这项，等刷新
+  const v = buyInfo(q);
+  if (!v) return `<div class="c-buy"><span>建议买入价 <b>数据不足</b></span></div>`;
+  return `<div class="c-buy" title="${esc(BUY_RULE)}"><span>建议买入价 <b class="mono">${buyRange(v.b)}</b></span><span class="tg ${v.tone}">${v.txt}</span><span>止损 <b class="mono">${f2(v.b.stop)}</b></span></div>`;
+}
+function drawBuy() {
+  const el = $('#buy'); if (!el || !CUR?.sym) return;
+  const q = Q[CUR.sym];
+  if (!q || !('buy' in q)) { el.hidden = true; return; }
+  el.hidden = false;
+  const v = buyInfo(q);
+  if (!v) { setHtml(el, `<h3>建议买入价</h3><div class="by-r">数据不足</div><p class="fine">${BUY_LACK}</p>`); return; }
+  const { b } = v;
+  setHtml(el, `<h3>建议买入价<span class="tg ${v.tone}">${v.txt}</span></h3>
+    <div class="by-r mono">${buyRange(b)}<small>美元</small></div>
+    <div class="by-g"><div><span>止损价</span><b class="mono">${f2(b.stop)}</b><i>比买入区下沿低 ${stopPct(b)}%</i></div><div><span>50 日均线</span><b class="mono">${f2(b.ma50)}</b></div><div><span>20 日最低</span><b class="mono">${f2(b.low20)}</b></div></div>
+    <p class="fine">${BUY_RULE}</p>`);
+}
+
 function cardActs(w) {
   const s = esc(w.sym);
   return EDIT ? `<div class="cedit"><button type="button" class="ghost" data-act="more" data-sym="${s}">改分组</button><button type="button" class="ghost danger" data-act="del" data-sym="${s}">删除</button></div>` : '';
@@ -873,14 +909,19 @@ function card(w, loading) {
       ok(q.m1) && `<span>近1月 <b class="mono ${cls(q.m1)}">${sp(q.m1)}</b></span>`,
       ok(q.rsi) && `<span>冷热度 <b class="mono ${heat(q.rsi)}">${nf(q.rsi, 0)}</b></span>`,
       ok(q.pos52) && `<span title="在 52 周最低到最高之间的 ${nf(q.pos52, 0)}% 位置">52周位置<i class="bar52"><em style="left:${clamp(q.pos52)}%"></em></i></span>`,
-    ].filter(Boolean).join('')}</div>` : ''}${cardActs(w)}`;
+    ].filter(Boolean).join('')}</div>` : ''}${cardBuy(q)}${cardActs(w)}`;
   return `<div class="swrow" data-sym="${s}"><button type="button" class="swdel" data-act="del" data-sym="${s}" tabindex="-1" aria-hidden="true">删除</button><article class="box card"${go}>${inner}</article></div>`;
 }
 
-const TCOLS = [['sym', '代码'], ['price', '现价'], ['pct', '今天'], ['m1', '近1月'], ['rsi', '冷热度'], ['pos52', '52周位置'], ['group', '分组'], ['act', '']];
+const TCOLS = [['sym', '代码'], ['price', '现价'], ['pct', '今天'], ['m1', '近1月'], ['rsi', '冷热度'], ['pos52', '52周位置'], ['buy', '建议买入价'], ['group', '分组'], ['act', '']];
+function tblBuy(q) {
+  if (q && 'buy' in q && !buyInfo(q)) return `<td class="bcell">数据不足</td>`;
+  const v = buyInfo(q);
+  return `<td class="mono bcell">${v ? `${buyRange(v.b)}<div class="tg ${v.tone}">${v.txt}</div><div class="bs">止损 ${f2(v.b.stop)}</div>` : ''}</td>`;
+}
 function table(list) {
   const [k, dir] = ui.sort;
-  const val = w => k === 'sym' ? w.sym : k === 'group' ? w.group : Q[w.sym]?.[k];
+  const val = w => k === 'sym' ? w.sym : k === 'group' ? w.group : k === 'buy' ? buyInfo(Q[w.sym])?.d : Q[w.sym]?.[k];
   const rows = [...list].sort((a, b) => {
     const x = val(a), y = val(b);
     if (x == null) return 1; if (y == null) return -1;
@@ -893,9 +934,9 @@ function table(list) {
       const q = Q[w.sym] || {};
       return `<tr ${EDIT ? '' : `data-go="#/s/${enc(w.sym)}" tabindex="0"`}><td><b>${esc(w.sym)}</b>${q.name ? `<div class="nm" style="max-width:130px">${esc(q.name)}</div>` : ''}</td>
         <td class="mono">${o(q.price, f2)}</td><td class="mono ${cls(q.pct)}">${o(q.pct, sp)}</td><td class="mono ${cls(q.m1)}">${o(q.m1, sp)}</td>
-        <td class="mono ${heat(q.rsi)}">${o(q.rsi, x => nf(x, 0))}</td><td class="mono">${o(q.pos52, x => nf(x, 0) + '%')}</td><td><span class="pill" style="margin:0">${esc(w.group)}</span></td>
+        <td class="mono ${heat(q.rsi)}">${o(q.rsi, x => nf(x, 0))}</td><td class="mono">${o(q.pos52, x => nf(x, 0) + '%')}</td>${tblBuy(q)}<td><span class="pill" style="margin:0">${esc(w.group)}</span></td>
         <td class="tact"><button type="button" class="icon more" data-act="more" data-sym="${esc(w.sym)}" aria-label="${esc(w.sym)}：移动分组或删除">${ICON.more}</button>${EDIT ? `<button type="button" class="small danger" data-act="del" data-sym="${esc(w.sym)}">删除</button>` : ''}</td></tr>`;
-    }).join('')}</tbody></table></div><div class="note">点列头排序；左右滑动看更多列。冷热度 70 以上偏热、30 以下偏冷。</div>`;
+    }).join('')}</tbody></table></div><div class="note">点列头排序；左右滑动看更多列。冷热度 70 以上偏热、30 以下偏冷。建议买入价按 50 日均线和近 20 日低点算，仅供参考，不构成投资建议。</div>`;
 }
 
 // ---------- 个股详情（给非专业用户看的版本）----------
@@ -972,6 +1013,7 @@ async function detail(sym, tab) {
       <button class="star ${inW ? 'on' : ''}" data-act="star" data-sym="${esc(sym)}" aria-pressed="${inW}">${starLabel(inW)}</button></div>
     <div class="dtop"><div>
       <div id="hero" class="hero">${skHero}</div>
+      <section class="box buybox" id="buy" hidden aria-label="建议买入价"></section>
       <section class="box panel" aria-label="价格走势">
         <div class="srange" role="group" aria-label="时间范围">${SRNG.map(r => `<button data-act="srng" data-v="${r}" class="${ui.srng === r ? 'on' : ''}" aria-pressed="${ui.srng === r}">${r}</button>`).join('')}</div>
         <div class="rhead" id="rhead">${HINT}</div>
@@ -1036,7 +1078,7 @@ async function detail(sym, tab) {
     const side = Promise.allSettled([loadInfo(sym), loadQuotes(MKT.map(m => m[0]).filter(s => s !== sym))]);
     try { const d = await loadHist(sym, true); if (live()) { upd('ok', Date.now()); later(me, () => live() && paint(me, d, true, !!me.d)); } }
     catch (e2) { fail(e2); }
-    side.then(() => live() && me.d && (drawSummary(), drawMetrics(), drawCo()));
+    side.then(() => live() && me.d && (drawSummary(), drawMetrics(), drawCo(), drawBuy()));
   });
 }
 // 用户正在看十字线时，后台刷新回来的数据先存着，松手再画（不打断手势、不跳）
@@ -1053,7 +1095,7 @@ function paint(me, d, chart = true, keep = false) {
   me.d = d; me.F = calcFacts(d);
   $('#dname').textContent = d.name && d.name !== me.sym ? d.name : '';
   setHtml($('#hero'), heroHtml(d, me.F));
-  drawSummary(); drawMetrics(); drawCo();
+  drawSummary(); drawMetrics(); drawCo(); drawBuy();
   if (!chart) return;
   drawSimple(keep).then(() => { // 首图画完后排进预取队列最前：低优先预取 1天分时，点“1天”更快
     if (me.pre1d || CUR !== me) return;

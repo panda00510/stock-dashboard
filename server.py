@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlparse
 import pandas as pd
 import yfinance as yf
 
-from calc import add_cols, clean, fill_today, macd, pos52, rsi_series
+from calc import add_cols, buy_zone, clean, fill_today, macd, pos52, rsi_series
 
 ROOT = Path(__file__).parent
 DATA = ROOT / "data"
@@ -260,6 +260,7 @@ def _quote_body(t, df, ts, stale):
         "rsi": r2(rsi_series(c).iloc[-1]),
         "hi52": r2(hi), "lo52": r2(lo), "pos52": r2(pos52(last["Close"], lo, hi)),
         "short": bool(f.index[0] > f.index[-1] - pd.Timedelta(days=365)),
+        "buy": buy_zone(f),
     }
 
 

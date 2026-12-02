@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 
-from calc import add_cols, clean, fill_today, macd, pos52, rsi, rsi_series
+from calc import add_cols, buy_zone, clean, fill_today, macd, pos52, rsi, rsi_series
 
 
 def close(a, b):
@@ -52,6 +52,29 @@ close(hist.iloc[-1], dif.iloc[-1] - dea.iloc[-1])
 close(pos52(15, 10, 20), 50)
 close(pos52(20, 10, 20), 100)
 close(pos52(7, 7, 7), 50)
+
+# 建议买入区：至少 60 个交易日；区间 = min(MA50, 20日低) ~ max(...)；止损 = 下限 × 0.94
+n = 80
+up = pd.DataFrame({"Close": np.linspace(100, 160, n), "Low": np.linspace(99, 158, n)})
+b = buy_zone(up)
+ma = float(up["Close"].tail(50).mean())
+low = float(up["Low"].tail(20).min())
+lo, hi = (low, ma) if low <= ma else (ma, low)
+assert b["ma50"] == round(ma, 2) and b["low20"] == round(low, 2)
+assert b["lo"] == round(lo, 2) and b["hi"] == round(hi, 2)
+assert b["stop"] == round(lo * 0.94, 2) and b["stop_pct"] == 6 and b["stop"] < b["lo"] <= b["hi"]
+# 下跌序列：20 日低通常低于 50 日均线
+dn = pd.DataFrame({"Close": np.linspace(160, 100, n), "Low": np.linspace(158, 98, n)})
+b = buy_zone(dn)
+ma = float(dn["Close"].tail(50).mean())
+low = float(dn["Low"].tail(20).min())
+assert b["lo"] == round(low, 2) and b["hi"] == round(ma, 2) and b["stop"] == round(low * 0.94, 2)
+# 刚好 60 根可以算，59 根不够；缺列或空表不编造
+ok60 = pd.DataFrame({"Close": np.linspace(10, 69, 60), "Low": np.linspace(9, 68, 60)})
+assert buy_zone(ok60) is not None
+assert buy_zone(ok60.head(59)) is None
+assert buy_zone(pd.DataFrame({"Close": np.arange(80.)})) is None  # 没有 Low
+assert buy_zone(pd.DataFrame()) is None and buy_zone(None) is None
 
 # 公开接口防滥用：代码白名单正则 + 每 IP 限流
 # 盘中当天一行 OHLC 为空：用实时价补上，不再停在昨收

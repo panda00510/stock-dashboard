@@ -62,3 +62,36 @@ def add_cols(df: pd.DataFrame) -> pd.DataFrame:
         o[f"MA{n}"] = o["Close"].rolling(n).mean()
     o["相对MA20%"] = (o["Close"] - o["MA20"]) / o["MA20"] * 100
     return o
+
+
+def buy_zone(df: pd.DataFrame):
+    """建议买入区（只用真实日线，纯规则，不是预测）。
+
+    需要至少 60 个交易日的收盘价，否则返回 None（界面显示「数据不足」，不编造数字）。
+
+    公式：
+    - 50 日均线 = 最近 50 个交易日收盘价的算术平均
+    - 20 日最低价 = 最近 20 个交易日最低价（Low）的最小值
+    - 买入区间 = [min(50日均线, 20日最低价), max(50日均线, 20日最低价)]
+      把中期均线（趋势/成本参照）和近月低点（近期支撑）之间视为合理接回区间
+    - 止损价 = 买入区下限 × 0.94（比下限低 6%）
+
+    返回 {lo, hi, stop, ma50, low20, stop_pct}，价格保留 2 位小数；stop_pct 固定为 6。
+    """
+    min_bars, stop_pct = 60, 6
+    if df is None or "Close" not in getattr(df, "columns", []):
+        return None
+    c = df["Close"].dropna()
+    if len(c) < min_bars:
+        return None
+    lows = df["Low"].dropna() if "Low" in df.columns else None
+    if lows is None or len(lows) < 20:
+        return None
+    ma50 = float(c.tail(50).mean())
+    low20 = float(lows.tail(20).min())
+    if not (ma50 > 0 and low20 > 0) or pd.isna(ma50) or pd.isna(low20):
+        return None
+    lo, hi = (low20, ma50) if low20 <= ma50 else (ma50, low20)
+    stop = lo * (1 - stop_pct / 100)
+    r = lambda x: round(float(x), 2)
+    return {"lo": r(lo), "hi": r(hi), "stop": r(stop), "ma50": r(ma50), "low20": r(low20), "stop_pct": stop_pct}
