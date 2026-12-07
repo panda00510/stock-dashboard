@@ -499,7 +499,7 @@ window.addEventListener('hashchange', route);
 function tick() { // 每 5 分钟、或切回本页时刷新首页/自选/板块报价
   if (document.hidden) return;
   const nav = NAV;
-  if (CUR?.sector) { const sec = SECT?.sectors.find(x => x.k === CUR.sector); sec && secData(sec, nav); }
+  if (CUR?.sector) { const sec = THEMES.find(x => x.k === CUR.sector) || SECT?.sectors?.find(x => x.k === CUR.sector); sec && secData(sec, nav); }
   else if (!location.hash.startsWith('#/s/') && ($('#mkt') || $('#list') || $('#heat'))) {
     if ($('#heat') || $('#mkt')) fillSec();
     quotesSWR('home', allSyms(), nav, drawQuotes);
@@ -555,8 +555,8 @@ function watchPage() {
   shell('watch', `
     <div class="shd"><h2>我的自选</h2><button class="small ${EDIT ? 'on' : ''}" data-act="edit" aria-pressed="${EDIT}">${EDIT ? '完成' : '编辑'}</button></div>
     <p class="whint">${EDIT ? '点「删除」或向左滑可以去掉股票。要改组名或删组，先点上面的分组，再点「管理」。不想改了就点「完成」。' : '点股票看走势。想删除或改分组，点右上角「编辑」；卡片向左滑也能删除。自选只保存在这台手机上。'}</p>
-    <form class="search" data-form="add"><label class="sbox">${ICON.search}<input name="q" placeholder="输入代码加入自选，如 TSLA、AAPL" autocomplete="off" autocapitalize="characters" enterkeyhint="go" aria-label="股票代码"></label>
-      <button class="primary">加入</button></form>
+    <form class="search" data-form="add"><label class="sbox">${ICON.search}<input name="q" placeholder="输代码或中文名，如 苹果 / 英伟达 / TSLA" autocomplete="off" enterkeyhint="go" aria-label="搜索股票代码或中文名"></label>
+      <button class="primary">加入</button><div class="ac-list" id="ac" hidden role="listbox" aria-label="搜索联想"></div></form>
     <div class="wstrip" aria-label="大盘"><div id="strip" class="strip"></div></div>
     <div class="bar"><div class="scroll" role="group" aria-label="分组筛选">${['全部', ...groups()].map(g => { const n = counts(g);
       return `<button class="chip ${ui.group === g ? 'on' : ''} ${n ? '' : 'zero'}" data-act="group" data-v="${esc(g)}" aria-pressed="${ui.group === g}">${esc(g)}${n ? `<span>${n}</span>` : ''}</button>`; }).join('')}
@@ -569,6 +569,7 @@ function watchPage() {
   drawWatchMore();
   quotesSWR('home', allSyms(), NAV, drawQuotes);
   loadSect().then(() => $('#wmore') && drawWatchMore(), () => {});
+  loadAbout().catch(() => {});
 }
 function drawWatchMore() {
   const el = $('#wmore'); if (!el) return;
@@ -884,9 +885,22 @@ function drawBuy() {
   el.hidden = false;
   const v = buyInfo(q);
   if (!v) { setHtml(el, `<h3>建议买入价</h3><div class="by-r">数据不足</div><p class="fine">${BUY_LACK}</p>`); return; }
-  const { b } = v;
+  const { b } = v, px = q.price;
+  const mn = Math.min(b.stop, b.lo, px), mx = Math.max(b.hi, px), pad = Math.max((mx - mn) * 0.14, px * 0.02);
+  const loP = mn - pad, hiP = mx + pad, at = x => clamp((x - loP) / (hiP - loP || 1) * 100);
+  const zL = at(b.lo), zW = Math.max(3, at(b.hi) - zL), stX = at(b.stop), pxX = at(px);
+  const buf = (px / b.stop - 1) * 100;
+  const msg = px < b.stop ? `现价低于止损参考 ${nf((1 - px / b.stop) * 100, 1)}%，走势偏弱，请多看几眼风险。`
+    : px < b.lo ? `现价略低于区间下沿，距止损参考还有 ${nf(buf, 1)}% 空间。`
+    : v.d === 0 ? `现价正好落在参考区间内，距止损参考还有 ${nf(buf, 1)}% 缓冲空间。`
+    : `现价高于参考区间上沿 ${nf(v.d, 1)}%，可结合下方走势图观察回调节奏。`;
   setHtml(el, `<h3>建议买入价<span class="tg ${v.tone}">${v.txt}</span></h3>
     <div class="by-r mono">${buyRange(b)}<small>美元</small></div>
+    <div class="by-scale" aria-label="现价与参考区间相对位置">
+      <div class="by-track"><span class="by-zone" style="left:${zL.toFixed(1)}%;width:${zW.toFixed(1)}%"></span><i class="by-stop" style="left:${stX.toFixed(1)}%" title="止损参考 ${f2(b.stop)}"></i><em class="by-now" style="left:${pxX.toFixed(1)}%" title="现价 ${f2(px)}"></em></div>
+      <div class="by-cap mono"><span>止损 ${f2(b.stop)}</span><span>参考区 ${buyRange(b)}</span><span>现价 <b>${f2(px)}</b></span></div>
+      <p class="by-msg">${msg}</p>
+    </div>
     <div class="by-g"><div><span>止损价</span><b class="mono">${f2(b.stop)}</b><i>比买入区下沿低 ${stopPct(b)}%</i></div><div><span>50 日均线</span><b class="mono">${f2(b.ma50)}</b></div><div><span>20 日最低</span><b class="mono">${f2(b.low20)}</b></div></div>
     <p class="fine">${BUY_RULE}</p>`);
 }
@@ -1220,6 +1234,20 @@ const band = (x, a, b) => x < a ? TG.low : x > b ? TG.hi : TG.ok;
 
 const marketCompare = (F, sym) => MKT.filter(([s]) => s !== sym && ok(Q[s]?.m1)).map(([s, nm]) => ({ s, nm, m1: Q[s].m1, diff: F.m1 - Q[s].m1 }));
 
+function stockTraits(F, I) {
+  const ts = [];
+  if (I.quoteType === 'ETF') ts.push(['指数基金 ETF', 'ok']);
+  else if (ok(I.marketCap) && I.marketCap > 0) ts.push(I.marketCap >= 2e11 ? ['超大盘龙头', 'ok'] : I.marketCap >= 1e10 ? ['大公司', 'ok'] : ['中小盘', 'ok']);
+  if (F.vol != null) ts.push(F.vol < 25 ? ['走势较平稳', 'good'] : F.vol < 45 ? ['起伏中等', 'ok'] : ['起伏剧烈', 'warn']);
+  if (F.pos != null && F.pos <= 25) ts.push(['接近一年低位', 'low']);
+  else if (F.pos != null && F.pos >= 80) ts.push(['接近一年高位', 'warn']);
+  else if (F.rsi != null && F.rsi > 70) ts.push(['短期偏热', 'warn']);
+  else if (F.rsi != null && F.rsi < 30) ts.push(['短期偏冷', 'low']);
+  if (ok(I.dividendYield) && I.dividendYield >= 1.5) ts.push(['有稳定分红', 'good']);
+  else if (ok(I.trailingPE) && I.trailingPE > 0) ts.push(I.trailingPE < 15 ? ['估值偏低', 'low'] : I.trailingPE > 35 ? ['估值偏高', 'warn'] : ['估值适中', 'good']);
+  return ts.slice(0, 4);
+}
+
 function drawSummary() {
   const el = $('#sum'); if (!el || !CUR?.d) return;
   const { d, sym, F } = CUR, i = d.c.length - 1, p = d.pct[i], I = INFO[sym] || {};
@@ -1247,8 +1275,9 @@ function drawSummary() {
   } else if (I.quoteType === 'EQUITY' && I.trailingPE === null && !I.partial) {
     lines.push(`<li><b>贵不贵</b>目前算不出市盈率（通常是公司还没盈利）。</li>`);
   }
+  const traits = stockTraits(F, I);
   el.hidden = false;
-  setHtml(el, `<h3>一句话看懂 ${esc(sym.replace('^', ''))}</h3><ul>${lines.slice(0, 5).join('')}</ul><div class="fine">根据公开行情自动整理，只是帮你读数据。</div>`);
+  setHtml(el, `<h3>一句话看懂 ${esc(sym.replace('^', ''))}</h3>${traits.length ? `<div class="traits" aria-label="股票性格画像">${traits.map(([t, c]) => `<span class="tg ${c}">${t}</span>`).join('')}</div>` : ''}<ul>${lines.slice(0, 5).join('')}</ul><div class="fine">根据公开行情自动整理，只是帮你读数据。</div>`);
 }
 
 function metricCard({ k, v, tag, why, wide, extra }) {
@@ -1797,58 +1826,122 @@ async function drawCmp() {
   $('#lg3').innerHTML = last.map(([s, v, col]) => `<span><i class="dot" style="background:${col}"></i>${esc(s.replace('^', ''))} <b class="${cls(v)}">${sp(v)}</b></span>`).join('');
 }
 
-// ---------- 板块排行 ----------
+// ---------- 新手主题清单 + 板块排行 ----------
+const THEMES = [
+  { k: 't:etf', cn: '大盘定投 ETF', desc: '不想研究单家公司？用一只指数基金一次打包整个美国大盘或高股息，分散风险最省心。',
+    list: [['VOO', '标普500 指数 ETF'], ['QQQ', '纳斯达克100 科技 ETF'], ['VTI', '全美股市总指数 ETF'], ['DIA', '道琼斯 30 蓝筹 ETF'], ['SCHD', '美国红利高股息 ETF'], ['IWM', '罗素2000 小盘 ETF'], ['SGOV', '超短美债现金 ETF']] },
+  { k: 't:ai', cn: 'AI 算力核心', desc: '人工智能浪潮里卖芯片、做云计算和企业软件的代表公司，成长快但起伏通常也较大。',
+    list: [['NVDA', '英伟达 · AI 芯片龙头'], ['MSFT', '微软 · 云与 AI 平台'], ['GOOGL', '谷歌 · 搜索与 AI 大模型'], ['AVGO', '博通 · AI 定制芯片与网络'], ['AMD', '超威 · CPU/GPU 芯片'], ['TSM', '台积电 · 芯片代工龙头'], ['MU', '美光 · AI 高带宽存储'], ['ORCL', '甲骨文 · 云基础设施'], ['PLTR', '帕兰提尔 · 企业 AI 软件']] },
+  { k: 't:daily', cn: '身边大品牌', desc: '每天吃喝用买都能见到的大公司，生意模式最容易懂，适合新手从熟悉的企业看起。',
+    list: [['AAPL', '苹果 · 手机与生态'], ['AMZN', '亚马逊 · 电商与云'], ['COST', '好市多 · 会员制超市'], ['WMT', '沃尔玛 · 全球零售'], ['KO', '可口可乐 · 饮料巨头'], ['MCD', '麦当劳 · 全球快餐'], ['SBUX', '星巴克 · 连锁咖啡'], ['NKE', '耐克 · 运动服饰'], ['DIS', '迪士尼 · 影视与乐园'], ['NFLX', '奈飞 · 流媒体']] },
+  { k: 't:div', cn: '高分红收息', desc: '长期注重现金分红的公司或基金，像拿着资产定期收“租金”，更看重稳健回报。',
+    list: [['SCHD', '美国红利高股息 ETF'], ['KO', '可口可乐'], ['PG', '宝洁'], ['JNJ', '强生'], ['PEP', '百事可乐'], ['ABBV', '艾伯维'], ['XOM', '埃克森美孚'], ['CVX', '雪佛龙'], ['VZ', '威瑞森通信'], ['O', 'Realty Income 月月分红']] },
+  { k: 't:steady', cn: '大盘稳健蓝筹', desc: '体量庞大、商业护城河深、历史上价格起伏相对温和的行业龙头。',
+    list: [['BRK-B', '伯克希尔 · 巴菲特'], ['VOO', '标普500 指数 ETF'], ['JNJ', '强生'], ['PG', '宝洁'], ['WMT', '沃尔玛'], ['COST', '好市多'], ['V', '维萨 Visa'], ['MA', '万事达'], ['MCD', '麦当劳'], ['KO', '可口可乐']] },
+].map(t => ({ ...t, isTheme: true, list: t.list.map(([s, n]) => ({ s, n })) }));
+const SFILTS = [
+  ['all', '全部'],
+  ['buy', '参考买入区'],
+  ['low', '跌到低位'],
+  ['strong', '近期强势'],
+];
 let SECT = null;
 // 板块名单：有缓存同步拿到（6 小时内不再请求）；第一次才走网络
 const loadSect = () => swr('sectors', () => api('/sectors.json'), { fresh: 6 * 3600e3, maxAge: Infinity, onData: v => { if (v?.sectors?.length) SECT = v; } });
 const skSecSum = `<div class="secsum box"><div class="skl">${sk('110px', 13)}${sk('130px', 30)}</div><div class="skl">${sk('70px', 16)}</div><span class="ud"></span></div>`;
 const mcap = mc => mc >= 1000 ? nf(mc / 1000, 1) + ' 万亿' : nf(mc * 10, 0) + ' 亿';
 
+function rowMatchFilt(q, filt) {
+  if (filt === 'all') return true;
+  if (!q) return false;
+  if (filt === 'buy') { const b = buyInfo(q); return !!(b && b.d <= 3); }
+  if (filt === 'low') return (ok(q.pos52) && q.pos52 <= 35) || (ok(q.rsi) && q.rsi <= 35);
+  if (filt === 'strong') {
+    const bm = ok(Q.VOO?.m1) ? Q.VOO.m1 : 0;
+    return ok(q.m1) && q.m1 > Math.max(bm, 2) && (!ok(q.rsi) || q.rsi < 72);
+  }
+  return true;
+}
+function rowTags(q) {
+  if (!q) return '';
+  const ts = [];
+  const b = buyInfo(q);
+  if (b && b.d === 0) ts.push(['已在买入区', 'good']);
+  else if (b && b.d <= 3) ts.push(['接近买入区', 'ok']);
+  if (ok(q.pos52) && q.pos52 <= 30) ts.push(['接近一年低位', 'low']);
+  else if (ok(q.rsi) && q.rsi <= 32) ts.push(['短期偏冷', 'low']);
+  else if (ok(q.m1) && ok(Q.VOO?.m1) && q.m1 - Q.VOO.m1 >= 3 && (!ok(q.rsi) || q.rsi < 72)) ts.push(['近1月跑赢大盘', 'good']);
+  else if (ok(q.rsi) && q.rsi >= 72) ts.push(['短期偏热', 'warn']);
+  return ts.slice(0, 2).map(([t, c]) => `<span class="tg ${c}">${t}</span>`).join('');
+}
+
 async function sectors(key) {
   const nav = NAV;
-  if (!$('#secbar')) shell('sectors', `<h2 class="pg">板块排行<span>各板块市值前 20 的美股</span></h2>
-    <div class="scroll fade secbar" id="secbar" role="group" aria-label="选择板块"></div><div id="seclist">${skSecSum}<div class="rows">${Array(8).fill(sk('100%', 68, 16)).join('')}</div>${WAKE}</div>`);
+  if (!$('#secbar')) shell('sectors', `<h2 class="pg">选股与板块<span>新手主题清单 · 11 大行业前 20</span></h2>
+    <div class="ssec-hd">新手主题清单</div>
+    <div class="scroll fade thmbar" id="thmbar" role="group" aria-label="选择新手主题"></div>
+    <div class="ssec-hd">按行业看（各市值前 20）</div>
+    <div class="scroll fade secbar" id="secbar" role="group" aria-label="选择板块"></div>
+    <div id="seclist">${skSecSum}<div class="rows">${Array(8).fill(sk('100%', 68, 16)).join('')}</div>${WAKE}</div>`);
+  const thmBar = $('#thmbar');
+  if (!thmBar.children.length) thmBar.innerHTML = THEMES.map(x => `<button class="chip thm" data-act="sec" data-v="${esc(x.k)}">${esc(x.cn)}</button>`).join('');
   const sp = loadSect();
   if (SECT) sp.catch(() => {});
-  else { try { await sp; } catch (e) { if (nav === NAV) $('#seclist').innerHTML = errBox(e); return; } }
+  else if (!key.startsWith('t:')) { try { await sp; } catch (e) { if (nav === NAV) $('#seclist').innerHTML = errBox(e); return; } }
+  else sp.catch(() => {});
   if (nav !== NAV) return;
-  if (!SECT) return void ($('#seclist').innerHTML = errBox('板块名单暂时取不到'));
-  const list = SECT.sectors, cur = list.find(x => x.k === key) || list[0];
-  CUR = { sector: cur.k };
-  ui.secr = [cur.k, ...(ui.secr || []).filter(k => k !== cur.k)].slice(0, 11); saveUi(); // 预取时最近看过的板块排前面
+  const list = SECT?.sectors || [];
+  const cur = THEMES.find(x => x.k === key) || list.find(x => x.k === key) || list[0] || THEMES[0];
+  if (!cur) return void ($('#seclist').innerHTML = errBox('板块名单暂时取不到'));
+  CUR = { sector: cur.k, isTheme: !!cur.isTheme, filt: 'all' };
+  if (!cur.isTheme) { ui.secr = [cur.k, ...(ui.secr || []).filter(k => k !== cur.k)].slice(0, 11); saveUi(); }
   const bar = $('#secbar');
-  if (!bar.children.length) bar.innerHTML = list.map(x => `<button class="chip" data-act="sec" data-v="${esc(x.k)}">${esc(x.cn)}</button>`).join('');
-  let on;
-  for (const b of bar.children) { const y = b.dataset.v === cur.k; b.classList.toggle('on', y); b.setAttribute('aria-pressed', y); if (y) on = b; }
-  bar.scrollTo({ left: on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2, behavior: REDUCED ? 'auto' : 'smooth' }); // 选中的板块居中
-  bar.classList.toggle('end', bar.scrollWidth <= bar.clientWidth + 4); // 放得下就不需要右侧渐隐
-  drawSectors('loading'); // 有缓存的 20 只直接画（含排序），缺的才骨架
+  if (list.length && !bar.children.length) bar.innerHTML = list.map(x => `<button class="chip" data-act="sec" data-v="${esc(x.k)}">${esc(x.cn)}</button>`).join('');
+  for (const box of [thmBar, bar]) {
+    let on = null;
+    for (const b of box.children) { const y = b.dataset.v === cur.k; b.classList.toggle('on', y); b.setAttribute('aria-pressed', y); if (y) on = b; }
+    if (on) box.scrollTo({ left: on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2, behavior: REDUCED ? 'auto' : 'smooth' });
+    box.classList.toggle('end', box.scrollWidth <= box.clientWidth + 4);
+  }
+  drawSectors('loading'); // 有缓存的直接画（含排序与筛选），缺的才骨架
   secData(cur, nav);
-  pq(secTask(list[(list.indexOf(cur) + 1) % list.length], QFRESH), true); // 顺手预取下一个板块（排在预取队列最前）
+  if (!cur.isTheme && list.length) pq(secTask(list[(list.indexOf(cur) + 1) % list.length], QFRESH), true); // 顺手预取下一个板块
 }
 const secData = (sec, nav) => quotesSWR('sec:' + sec.k, sec.list.map(x => x.s), nav, drawSectors);
 
 function drawSectors(st) {
-  const el = $('#seclist'); if (!el || !SECT || !CUR?.sector) return;
-  const sec = SECT.sectors.find(x => x.k === CUR.sector);
-  const rows = sec.list.map((x, i) => ({ ...x, rank: i + 1, q: Q[x.s] }));
-  if (ui.ssort === 'pct') rows.sort((a, b) => (b.q?.pct ?? -1e9) - (a.q?.pct ?? -1e9));
-  const ps = rows.map(r => r.q?.pct).filter(ok), avg = ps.reduce((s, x) => s + x, 0) / (ps.length || 1);
+  const el = $('#seclist'); if (!el || !CUR?.sector) return;
+  const sec = THEMES.find(x => x.k === CUR.sector) || SECT?.sectors?.find(x => x.k === CUR.sector);
+  if (!sec) return;
+  const allRows = sec.list.map((x, i) => ({ ...x, rank: i + 1, q: Q[x.s] }));
+  if (ui.ssort === 'pct') allRows.sort((a, b) => (b.q?.pct ?? -1e9) - (a.q?.pct ?? -1e9));
+  const filt = CUR.filt || 'all';
+  const rows = allRows.filter(r => rowMatchFilt(r.q, filt));
+  const ps = allRows.map(r => r.q?.pct).filter(ok), avg = ps.reduce((s, x) => s + x, 0) / (ps.length || 1);
   const up = ps.filter(x => x > 0).length, dn = ps.filter(x => x < 0).length;
-  const sum = ps.length ? `<div class="secsum box"><div><div class="l">${esc(sec.cn)}板块今天（前 20 平均）</div><div class="big mono ${cls(avg)}">${arrow(avg)} ${sp(avg)}</div></div>
+  const sum = ps.length ? `<div class="secsum box"><div><div class="l">${esc(sec.cn)}${sec.isTheme ? '今天（清单平均）' : '板块今天（前 20 平均）'}</div><div class="big mono ${cls(avg)}">${arrow(avg)} ${sp(avg)}</div></div>
       <div class="cnt"><span><b class="up mono">${up}</b> 涨</span><span><b class="dn mono">${dn}</b> 跌</span></div>
       <span class="ud" aria-hidden="true"><i style="width:${up / ps.length * 100}%"></i><em style="width:${dn / ps.length * 100}%"></em></span></div>`
     : st === 'loading' ? skSecSum : st instanceof Error ? errBox(st) : '';
+  const fbar = `<div class="sfilt" role="group" aria-label="新手白话筛选">${SFILTS.map(([k, t]) => {
+    const cnt = k === 'all' ? allRows.length : allRows.filter(r => rowMatchFilt(r.q, k)).length;
+    return `<button class="chip ${filt === k ? 'on' : ''} ${cnt ? '' : 'zero'}" data-act="sfilt" data-v="${k}" aria-pressed="${filt === k}">${t}${ps.length ? `<span>${cnt}</span>` : ''}</button>`;
+  }).join('')}</div>`;
   const right = r => r.q ? `<span class="rpx mono" data-pk="r:${esc(r.s)}">${f2(r.q.price)}</span>${ok(r.q.pct) ? `<span class="badge ${cls(r.q.pct)}">${sp(r.q.pct)}</span>` : '<span></span>'}`
     : st === 'loading' ? `${sk('56px', 16)}${sk('80px', 26)}` : '<span></span><span></span>';
-  setHtml(el, `${sum}
-    <div class="bar"><div class="mute" style="flex:1;font-size:13px">点任意一行看详情</div>
-      <div class="seg2" role="group" aria-label="排序"><button data-act="ssort" data-v="mc" class="${ui.ssort !== 'pct' ? 'on' : ''}" aria-pressed="${ui.ssort !== 'pct'}">按市值</button><button data-act="ssort" data-v="pct" class="${ui.ssort === 'pct' ? 'on' : ''}" aria-pressed="${ui.ssort === 'pct'}">按涨跌</button></div></div>
-    <div class="rows">${rows.map((r, i) => `<div class="box row" data-go="#/s/${enc(r.s)}" role="link" tabindex="0" aria-label="${esc(r.s)} 详情">
-      <span class="rk mono ${i < 3 ? 't' + (i + 1) : ''}">${ui.ssort === 'pct' ? i + 1 : r.rank}</span>
-      <div class="ri"><b class="sym">${esc(r.s)}</b><div class="nm">${esc(r.n)}</div>${ok(r.mc) && r.mc > 0 ? `<div class="mcap">市值 ${mcap(r.mc)}美元</div>` : ''}</div>
-      ${right(r)}</div>`).join('')}</div>
-    <div class="note">名单按市值挑选，更新于 ${esc(SECT.updated)}（市值是当时的快照）。行情约 5 分钟更新一次，免费延迟数据。</div>`);
+  const body = rows.length ? `<div class="rows">${rows.map((r, i) => {
+    const inW = ME.watchlist.some(w => w.sym === r.s);
+    const tg = rowTags(r.q);
+    return `<div class="box row has-star" data-go="#/s/${enc(r.s)}" role="link" tabindex="0" aria-label="${esc(r.s)} 详情">
+      <span class="rk mono ${i < 3 ? 't' + (i + 1) : ''}">${ui.ssort === 'pct' || filt !== 'all' ? i + 1 : r.rank}</span>
+      <div class="ri"><b class="sym">${esc(r.s)}</b><div class="nm">${esc(r.n)}</div>${ok(r.mc) && r.mc > 0 ? `<div class="mcap">市值 ${mcap(r.mc)}美元</div>` : ''}${tg ? `<div class="rtags">${tg}</div>` : ''}</div>
+      ${right(r)}<button type="button" class="rstar ${inW ? 'on' : ''}" data-act="rstar" data-sym="${esc(r.s)}" aria-label="${inW ? '移出自选' : '加入自选'} ${esc(r.s)}" aria-pressed="${inW}">${ICON.star(inW, 18)}</button></div>`;
+  }).join('')}</div>` : `<div class="empty-st"><p class="t">这个筛选条件下暂时没有符合的股票</p><p>试试点「全部」或换一个主题/板块看看。</p><div class="acts"><button class="small" data-act="sfilt" data-v="all">看全部</button></div></div>`;
+  setHtml(el, `${sec.desc ? `<div class="tdesc">${esc(sec.desc)}</div>` : ''}${sum}${fbar}
+    <div class="bar"><div class="mute" style="flex:1;font-size:13px">点一行看详情 · 点右端星标快速加自选</div>
+      <div class="seg2" role="group" aria-label="排序"><button data-act="ssort" data-v="mc" class="${ui.ssort !== 'pct' ? 'on' : ''}" aria-pressed="${ui.ssort !== 'pct'}">${sec.isTheme ? '默认序' : '按市值'}</button><button data-act="ssort" data-v="pct" class="${ui.ssort === 'pct' ? 'on' : ''}" aria-pressed="${ui.ssort === 'pct'}">按涨跌</button></div></div>
+    ${body}
+    <div class="note">${sec.isTheme ? '主题清单为常见代表标的，仅供新手了解行业与风格，不构成投资建议。' : `名单按市值挑选，更新于 ${esc(SECT?.updated || '')}（市值是当时的快照）。`}行情约 5 分钟更新一次，免费延迟数据。</div>`);
 }
 
 // ---------- 交互 ----------
@@ -2013,7 +2106,27 @@ const ACT = {
     btn.classList.toggle('open', open);
     if (open) drawAll(); else { drop('chart'); drop('sub'); }
   },
-  sec({ v }) { location.hash = '#/sectors/' + v; },
+  sec({ v }) { location.hash = '#/sectors/' + enc(v); },
+  sfilt({ v }) { if (!CUR?.sector) return; CUR.filt = v; drawSectors(); },
+  rstar({ sym }, btn) {
+    const inW = ME.watchlist.some(w => w.sym === sym);
+    ME.watchlist = inW ? ME.watchlist.filter(w => w.sym !== sym) : [{ sym, group: DEF_GROUP }, ...ME.watchlist];
+    saveMe();
+    btn.classList.toggle('on', !inW);
+    btn.setAttribute('aria-pressed', !inW);
+    btn.innerHTML = ICON.star(!inW, 18);
+    toast(inW ? `已从自选移除 ${sym.replace('^', '')}` : `已加入自选 ${sym.replace('^', '')}`);
+  },
+  async acadd({ sym }, btn) {
+    if (ME.watchlist.some(w => w.sym === sym)) { closeAC(); location.hash = '#/s/' + enc(sym); return; }
+    btn.disabled = true; btn.textContent = '加入中…';
+    try { await loadQuotes([sym]); } catch {}
+    ME.watchlist.unshift({ sym, group: ui.group === '全部' || !groups().includes(ui.group) ? DEF_GROUP : ui.group });
+    saveMe();
+    closeAC();
+    toast(`已加入 ${sym}`);
+    watchPage();
+  },
   ssort({ v }) { ui.ssort = v; saveUi(); drawSectors(); },
   rng({ v }, btn) {
     ui.rng = v; saveUi();
@@ -2091,6 +2204,108 @@ function tourEnd() {
   TOUR.back?.focus?.({ preventScroll: true });
 }
 
+// ---------- 中文/别名搜索联想（纯本地词库：高频别名 + sectors.json + about.json，零后端请求）----------
+const CN_ALIAS = [
+  ['AAPL', '苹果', '科技', 'iphone mac ipad 手机'],
+  ['MSFT', '微软', '科技', 'windows office ai 云'],
+  ['NVDA', '英伟达', '科技', '芯片 显卡 gpu ai 算力'],
+  ['GOOGL', '谷歌 Alphabet', '通信服务', 'google 搜索 youtube ai'],
+  ['AMZN', '亚马逊', '可选消费', '电商 aws 云计算'],
+  ['TSLA', '特斯拉', '可选消费', '电动车 新能源 马斯克 汽车'],
+  ['META', 'Meta 脸书', '通信服务', 'facebook instagram whatsapp'],
+  ['AVGO', '博通', '科技', '芯片 半导体 ai 网络'],
+  ['AMD', '超威 AMD', '科技', '芯片 cpu gpu 苏姿丰'],
+  ['TSM', '台积电', '科技', '芯片 代工 半导体'],
+  ['MU', '美光科技', '科技', '存储 内存 芯片'],
+  ['INTC', '英特尔', '科技', '芯片 cpu'],
+  ['QCOM', '高通', '科技', '手机 芯片'],
+  ['ORCL', '甲骨文', '科技', '数据库 云计算 ai'],
+  ['CRM', '赛富时', '科技', 'saas 软件'],
+  ['ADBE', 'Adobe', '科技', 'ps 设计 软件'],
+  ['PLTR', '帕兰提尔', '科技', '大数据 ai 软件'],
+  ['NFLX', '奈飞 Netflix', '通信服务', '流媒体 视频'],
+  ['DIS', '迪士尼', '通信服务', '乐园 电影'],
+  ['KO', '可口可乐', '必需消费', '饮料 分红 股息 消费'],
+  ['PEP', '百事可乐', '必需消费', '饮料 零食 分红'],
+  ['MCD', '麦当劳', '可选消费', '快餐 餐饮 消费'],
+  ['SBUX', '星巴克', '可选消费', '咖啡 消费'],
+  ['WMT', '沃尔玛', '必需消费', '超市 零售 消费'],
+  ['COST', '好市多 Costco', '必需消费', '开市客 超市 会员店'],
+  ['PG', '宝洁', '必需消费', '日化 消费 分红'],
+  ['NKE', '耐克', '可选消费', '运动鞋 服装'],
+  ['BRK-B', '伯克希尔 巴菲特', '金融', '巴菲特 蓝筹 稳健'],
+  ['JPM', '摩根大通', '金融', '银行 金融'],
+  ['V', '维萨 Visa', '金融', '信用卡 支付'],
+  ['MA', '万事达 Mastercard', '金融', '信用卡 支付'],
+  ['JNJ', '强生', '医疗保健', '医药 医疗 分红'],
+  ['LLY', '礼来', '医疗保健', '减肥药 医药'],
+  ['UNH', '联合健康', '医疗保健', '医保 医疗'],
+  ['ABBV', '艾伯维', '医疗保健', '医药 分红 股息'],
+  ['XOM', '埃克森美孚', '能源', '石油 能源 分红'],
+  ['CVX', '雪佛龙', '能源', '石油 能源 分红'],
+  ['BA', '波音', '工业', '飞机 航空'],
+  ['CAT', '卡特彼勒', '工业', '工程机械 工业'],
+  ['UBER', '优步 Uber', '科技', '打车 外卖'],
+  ['ABNB', '爱彼迎 Airbnb', '可选消费', '民宿 旅游'],
+  ['VOO', '标普500 ETF', '大盘ETF', '标普 sp500 指数 定投 基金 稳健'],
+  ['SPY', '标普500 ETF (SPY)', '大盘ETF', '标普 sp500 指数 定投 基金'],
+  ['QQQ', '纳斯达克100 ETF', '大盘ETF', '纳指 科技 指数 定投 基金'],
+  ['DIA', '道琼斯 ETF', '大盘ETF', '道指 蓝筹 指数 定投'],
+  ['SCHD', '美国红利高股息 ETF', '大盘ETF', '高股息 分红 收息 基金 稳健'],
+  ['VTI', '全美股市 ETF', '大盘ETF', '美股 大盘 指数 定投'],
+  ['IWM', '罗素2000 小盘 ETF', '大盘ETF', '小盘股 指数 基金'],
+  ['SGOV', '超短美债 ETF', '大盘ETF', '国债 美债 现金 稳健 利息'],
+  ['^VIX', 'VIX 恐慌指数', '大盘指标', '恐慌 波动率 情绪'],
+];
+function searchCatalog() {
+  const map = new Map();
+  for (const [s, cn, sec, kw] of CN_ALIAS) map.set(s, { s, cn, n: '', sec, kw: `${s} ${cn} ${sec} ${kw}`.toLowerCase() });
+  for (const sec of SECT?.sectors || []) {
+    for (const x of sec.list || []) {
+      const cur = map.get(x.s);
+      const ab = ABOUT?.[x.s]?.z || '';
+      if (cur) { cur.n ||= x.n || ''; cur.kw += ` ${(x.n || '').toLowerCase()} ${sec.cn.toLowerCase()} ${ab.toLowerCase()}`; }
+      else map.set(x.s, { s: x.s, cn: '', n: x.n || '', sec: sec.cn, kw: `${x.s} ${x.n || ''} ${sec.cn} ${ab}`.toLowerCase() });
+    }
+  }
+  if (ABOUT) for (const [s, a] of Object.entries(ABOUT)) {
+    const cur = map.get(s), z = a?.z || '';
+    if (cur) { if (z && !cur.kw.includes(z.slice(0, 12).toLowerCase())) cur.kw += ' ' + z.toLowerCase(); }
+    else if (z) map.set(s, { s, cn: '', n: z.slice(0, 22), sec: '', kw: `${s} ${z}`.toLowerCase() });
+  }
+  return [...map.values()];
+}
+function searchMatch(raw) {
+  const q = raw.trim().toLowerCase();
+  if (!q) return [];
+  const scored = [];
+  for (const item of searchCatalog()) {
+    const s = item.s.toLowerCase(), cn = item.cn.toLowerCase();
+    let sc = 0;
+    if (s === q) sc = 100;
+    else if (s.startsWith(q)) sc = 85;
+    else if (cn && cn.includes(q)) sc = 78;
+    else if (item.n.toLowerCase().includes(q)) sc = 60;
+    else if (item.kw.includes(q)) sc = 40;
+    if (sc) scored.push([sc, item]);
+  }
+  return scored.sort((a, b) => b[0] - a[0]).slice(0, 7).map(x => x[1]);
+}
+function closeAC() { const el = $('#ac'); if (el) { el.hidden = true; el.innerHTML = ''; } }
+function drawAC(raw) {
+  const el = $('#ac'); if (!el) return;
+  const list = searchMatch(raw);
+  if (!list.length) return closeAC();
+  el.hidden = false;
+  el.innerHTML = list.map(x => {
+    const inW = ME.watchlist.some(w => w.sym === x.s);
+    const sub = [x.cn, x.n].filter(Boolean).join(' · ') || (ABOUT?.[x.s]?.z?.slice(0, 26) || '');
+    return `<div class="ac-item" data-go="#/s/${enc(x.s)}" role="option" tabindex="0">
+      <div class="ac-main"><div class="ac-top"><b class="mono">${esc(x.s)}</b>${x.sec ? `<span>${esc(x.sec)}</span>` : ''}</div>${sub ? `<div class="ac-sub">${esc(sub)}</div>` : ''}</div>
+      <button type="button" class="ac-add ${inW ? 'on' : ''}" data-act="acadd" data-sym="${esc(x.s)}">${inW ? '已自选' : '+ 自选'}</button></div>`;
+  }).join('');
+}
+
 const FORMS = {
   newgroup(f) {
     const r = applyAddGroup(ME, f.n.value);
@@ -2111,9 +2326,15 @@ const FORMS = {
     toast(`分组已改名为「${r.group}」`);
   },
   async add(f) {
-    const s = f.q.value.trim().toUpperCase();
-    if (!s) return;
-    if (!SYM.test(s)) return toast('代码格式不对');
+    const raw = f.q.value.trim();
+    if (!raw) return;
+    closeAC();
+    let s = raw.toUpperCase();
+    if (!SYM.test(s)) {
+      const m = searchMatch(raw)[0];
+      if (m) s = m.s;
+      else return toast('没找到这只股票，请试试输入代码（如 AAPL）或常见中文名');
+    }
     if (ME.watchlist.some(w => w.sym === s)) return toast(`${s} 已在自选中`);
     const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = '查询…';
     try { await loadQuotes([s]); } catch (e) { toast(e.message); }
@@ -2127,17 +2348,20 @@ const FORMS = {
 };
 
 document.addEventListener('click', e => {
+  if (!e.target.closest('.search')) closeAC();
   if (SW.suppress) { SW.suppress = false; if (!e.target.closest('[data-act]')) { e.preventDefault(); e.stopPropagation(); return; } }
   const a = e.target.closest('[data-act]');
   if (a) { e.preventDefault(); e.stopPropagation(); return ACT[a.dataset.act]?.(a.dataset, a); }
   const open = e.target.closest('.swrow.open');
   if (open && !e.target.closest('.swdel')) { closeSwipes(); return; }
   const g = e.target.closest('[data-go]');
-  if (g) location.hash = g.dataset.go;
+  if (g) { closeAC(); location.hash = g.dataset.go; }
 });
+document.addEventListener('input', e => { if (e.target.matches?.('form[data-form="add"] input[name="q"]')) drawAC(e.target.value); });
+document.addEventListener('focusin', e => { if (e.target.matches?.('form[data-form="add"] input[name="q"]') && e.target.value.trim()) drawAC(e.target.value); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.matches?.('[data-go]')) location.hash = e.target.dataset.go;
-  if (e.key === 'Escape') { closeSheet(); closeSwipes(); if (EDIT) { EDIT = false; watchPage(); return; } tourEnd(); }
+  if (e.key === 'Escape') { closeAC(); closeSheet(); closeSwipes(); if (EDIT) { EDIT = false; watchPage(); return; } tourEnd(); }
 });
 
 function closeSwipes(except) {

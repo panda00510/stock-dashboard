@@ -830,6 +830,63 @@ tbody tr:hover td{background:var(--card-hi)}
 .drawin{animation:drawin .75s var(--ease)}
 @keyframes drawin{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
 
+/* 搜索联想、新手选股、性格标签、参考区间标尺 */
+.search{position:relative}
+.search input{text-transform:none}
+.ac-list{
+  position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:35;
+  background:var(--card);border:1px solid var(--line2);border-radius:var(--r2);
+  box-shadow:var(--e3);overflow:hidden;max-height:360px;overflow-y:auto;
+}
+.ac-item{
+  display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);
+  cursor:pointer;transition:background-color .14s;
+}
+.ac-item:last-child{border-bottom:0}
+.ac-item:hover,.ac-item.hi{background:var(--card2)}
+.ac-main{flex:1;min-width:0}
+.ac-top{display:flex;align-items:center;gap:8px}
+.ac-top b{font-size:15px;font-weight:700;color:var(--hi)}
+.ac-top span{font-size:12px;color:var(--mute);padding:1px 7px;border-radius:999px;background:var(--card2);border:1px solid var(--line);white-space:nowrap}
+.ac-sub{font-size:12.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.ac-add{
+  flex:none;height:32px;padding:0 12px;border-radius:999px;font-size:12.5px;font-weight:600;
+  border:1px solid var(--line2);background:var(--card2);color:var(--hi);white-space:nowrap;
+}
+.ac-add:hover{border-color:var(--accent2);color:var(--accent2)}
+.ac-add.on{color:var(--ember);border-color:color-mix(in srgb,var(--ember) 45%,transparent);background:var(--ember-soft)}
+
+/* 新手主题清单 + 白话筛选器 */
+.ssec-hd{font-size:12px;font-weight:700;color:var(--mute);letter-spacing:.03em;margin:4px 2px 6px}
+.thmbar{margin:0 -14px 10px;padding:2px 14px}
+.thmbar .chip.thm{border-color:color-mix(in srgb,var(--ember) 34%,var(--line))}
+.thmbar .chip.thm.on{background:var(--ember);color:#14221c;border-color:var(--ember)}
+[data-theme=light] .thmbar .chip.thm.on{color:#fdfbf7}
+.tdesc{margin:-2px 0 12px;padding:10px 14px;border-radius:var(--r2);background:var(--card2);border-left:3px solid var(--ember);font-size:13.5px;line-height:1.55;color:var(--text)}
+.sfilt{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.sfilt .chip{height:34px;padding:0 12px;font-size:13px}
+.sfilt .chip.on{background:var(--accent);color:#fdfbf7;border-color:var(--accent)}
+.rtags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.rtags .tg{font-size:11px;padding:1px 7px}
+.row.has-star{grid-template-columns:28px minmax(0,1fr) auto 80px 36px}
+.rstar{width:36px;height:36px;border-radius:50%;display:inline-grid;place-items:center;color:var(--mute);flex:none}
+.rstar:hover{background:var(--card2);color:var(--hi)}
+.rstar.on{color:var(--ember)}
+@media(max-width:400px){.row.has-star{grid-template-columns:24px minmax(0,1fr) auto 72px 32px;gap:6px}.rstar{width:32px;height:32px}}
+
+/* 3 秒性格标签 + 参考区间可视化标尺 */
+.traits{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 14px}
+.traits .tg{font-size:12px;padding:3px 10px}
+.by-scale{margin:14px 0 4px}
+.by-track{position:relative;height:10px;border-radius:999px;background:var(--card2);border:1px solid var(--line)}
+.by-zone{position:absolute;top:-1px;bottom:-1px;border-radius:999px;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 55%,transparent),color-mix(in srgb,var(--accent2) 75%,transparent));border:1px solid color-mix(in srgb,var(--accent2) 65%,transparent)}
+.by-stop{position:absolute;top:-4px;bottom:-4px;width:3px;margin-left:-1.5px;border-radius:2px;background:var(--err)}
+.by-now{position:absolute;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:var(--paper);border:3.5px solid var(--hi);box-shadow:0 2px 6px rgba(0,0,0,.35)}
+[data-theme=light] .by-now{background:#fff;border-color:var(--ink)}
+.by-cap{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:12px;color:var(--mute)}
+.by-cap b{color:var(--hi);font-weight:650}
+.by-msg{margin:8px 0 0;font-size:13.5px;line-height:1.5;color:var(--text)}
+
 @media(prefers-reduced-motion:reduce){
   *,*:before,*:after{transition:none!important;scroll-behavior:auto!important}
   .sk,.rise,.sheet,.sheet-bg,.tour,.cwrap.loading:after,main.enter,.drawin,.tk-up,.tk-dn,.upd.busy:before,.upd.wake:before{animation:none!important}
