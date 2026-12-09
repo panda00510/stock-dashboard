@@ -4,7 +4,7 @@
 //  · /app.js?v=… /lwc.js?v=…：地址带版本号，缓存优先（内容永不变）；新版本地址不同，自然取新的，并清掉旧版本；
 //  · /sectors.json：先给缓存，后台更新。
 // 改了本文件的策略把 V 加 1；激活时清掉旧缓存并立刻接管所有页面（skipWaiting + clients.claim）。
-const V = 'panda-shell-v14';
+const V = 'panda-shell-v15';
 const isAsset = u => /^\/(app|lwc)\.js$/.test(u.pathname);
 
 self.addEventListener('install', e => { self.skipWaiting(); });

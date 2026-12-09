@@ -513,13 +513,15 @@ td.bcell{white-space:nowrap}td.bcell .tg{display:block;width:max-content;margin-
 .wchips{display:flex;flex-wrap:wrap;gap:8px}
 .wchips .chip{text-decoration:none}
 .chip.addg{display:inline-flex;align-items:center;gap:4px;color:var(--accent2);border-style:dashed}
-.swrow{position:relative;overflow:hidden;border-radius:var(--r);touch-action:pan-y}
+.swrow{position:relative;overflow:hidden;border-radius:var(--r);touch-action:pan-y;display:flex;flex-direction:column}
 .swdel{
   position:absolute;right:0;top:0;bottom:0;width:88px;z-index:0;
   border:0;border-radius:0 var(--r) var(--r) 0;background:var(--err);color:#fff;
   font-size:15px;font-weight:700;letter-spacing:.04em;
+  opacity:0;pointer-events:none;transition:opacity .16s;
 }
-.swrow .card{position:relative;z-index:1;will-change:transform;transition:transform .22s var(--ease);margin:0}
+.swrow.drag .swdel,.swrow.open .swdel{opacity:1;pointer-events:auto}
+.swrow .card{position:relative;z-index:1;flex:1;height:100%;will-change:transform;transition:transform .22s var(--ease);margin:0}
 .swrow.drag .card{transition:none}
 .cedit{display:flex;gap:8px;margin-top:12px}
 .cedit .ghost{flex:1;height:40px;font-size:14px}
