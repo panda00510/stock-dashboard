@@ -101,8 +101,12 @@ const ui = Object.assign({ rng: '1月', srng: '1月', mas: ['ma5', 'ma20', 'ma50
 if (!['home', 'watch', 'sectors'].includes(ui.lastTab)) ui.lastTab = 'home';
 const saveUi = () => LS.set('ui', ui);
 const rememberTab = t => { if (['home', 'watch', 'sectors'].includes(t) && ui.lastTab !== t) { ui.lastTab = t; saveUi(); } };
-const DEFAULT_WATCH = ['NVDA', 'QQQ', 'TSLA', 'VOO', 'AMD', 'MU', 'GOOGL', 'AVGO', 'MRVL', 'SPCX'];
-let ME = localStorage.me ? cleanMe(LS.get('me', {})) : cleanMe({ watchlist: DEFAULT_WATCH.map(sym => ({ sym, group: DEF_GROUP })) });
+// 默认自选 = 站长本人的自选：浏览器存储被清掉、换浏览器或新设备打开时直接显示这份（只有站长一个人用，不做同步）
+const DEFAULT_WATCH = [['VOO', '长线'], ['QQQ', '长线'], ['NVDA', '短线'], ['AMD', '短线'], ['MU', '短线'], ['GOOGL', '短线'],
+  ['AVGO', '短线'], ['MRVL', '短线'], ['SPCX', '短线'], ['TSLA', '观察']].map(([sym, group]) => ({ sym, group }));
+const OLD_DEFAULT = 'NVDA,QQQ,TSLA,VOO,AMD,MU,GOOGL,AVGO,MRVL,SPCX'; // 旧版默认（全在「观察」）：存下来的还是它就换成新默认
+let ME = cleanMe(LS.get('me', null) || { watchlist: DEFAULT_WATCH });
+if (ME.watchlist.map(w => w.sym).join() === OLD_DEFAULT && ME.watchlist.every(w => w.group === DEF_GROUP)) ME = cleanMe({ ...ME, watchlist: DEFAULT_WATCH });
 const groups = () => ME.groups;
 let EDIT = false; // 自选页编辑模式，只在这次打开里有效，不写入 localStorage
 let H = {}, CUR = null, charts = [], NAV = 0, LAST = null, PREV = null;
@@ -2021,7 +2025,7 @@ const ACT = {
   scmp() { if (!CUR?.d || !CUR.mkt) return; CUR.cmpOn = !CUR.cmpOn; cmpBtn(CUR); drawSimple(); },
   smkt({ v }) { if (!CUR?.d || CUR.mkt === v || !MKT.some(m => m[0] === v)) return; CUR.mkt = v; cmpBtn(CUR); drawSimple(); },
   back() { PREV != null ? history.back() : (location.hash = ui.lastTab === 'watch' ? '#/watch' : ui.lastTab === 'sectors' ? '#/sectors' : '#/'); },
-  sample() { commitMe({ ...ME, watchlist: DEFAULT_WATCH.map(sym => ({ sym, group: DEF_GROUP })) }); watchPage(); },
+  sample() { commitMe({ ...ME, watchlist: DEFAULT_WATCH }); watchPage(); },
   group({ v }) { ui.group = v; saveUi(); watchPage(); },
   view({ v }) { ui.view = v; saveUi(); watchPage(); },
   sort({ v }) { if (v === 'act') return; ui.sort = ui.sort[0] === v ? [v, -ui.sort[1]] : [v, v === 'sym' || v === 'group' ? 1 : -1]; saveUi(); drawWatch(); },

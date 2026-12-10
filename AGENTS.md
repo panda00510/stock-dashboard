@@ -6,7 +6,7 @@
 - `server.py`：标准库 ThreadingHTTPServer；行情拉取/缓存、每 IP 限流、静态文件。无登录、不存用户数据。
 - `calc.py`：纯指标函数（clean / add_cols / rsi_series / macd / pos52 / buy_zone），`test_calc.py` 自检；`test_server.py` 后端自检（不联网）。自检要用 `.venv/bin/python`（系统 python3 没装 pandas）。建议买入区 `buy_zone()`：至少 60 个交易日；区间为 min(50日均线, 20日最低价)~max(...)；止损为下限×0.94（低 6%）；数据不足返回 None，界面显示「数据不足」，不编造数字。
 - `static/index.html`（样式）+ `static/app.js`（hash 路由：`#/` 自选、`#/sectors/键` 板块排行、`#/s/代码/标签` 详情；专业页签 daily/ind/cmp）+ `static/sectors.json`（板块名单，tools/refresh_sectors.py 生成）+ `static/about.json`（{代码:{d 官网域名, z 中文简介}}，公司卡片用）+ `static/lwc.js`（Lightweight Charts，勿手改）。
-- `data/`（gitignore）：只有 `cache/`。浏览器 localStorage：`me`（自选/分组/颜色）、`ui`（界面偏好，含 `secr` 最近看过的板块）、`pfr`（上次整轮预取时间）、`theme`（auto/light/dark，原样字符串）；`me` 只在本浏览器，可能被浏览器清掉（Safari 7 天不访问会清脚本写入的存储）或被另一个旧标签页覆盖：所以有 `storage` 事件多标签同步、启动时 `navigator.storage.persist()`、设置里「复制自选备份链接」（`#/restore/<URL 编码的 ME JSON>`，打开后确认即恢复，经 `cleanMe` 校验）；接口数据都在 IndexedDB 缓存层（见下“缓存与预取”）。`static/sw.js`：外壳 Service Worker。
+- `data/`（gitignore）：只有 `cache/`。浏览器 localStorage：`me`（自选/分组/颜色）、`ui`（界面偏好，含 `secr` 最近看过的板块）、`pfr`（上次整轮预取时间）、`theme`（auto/light/dark，原样字符串）；默认自选（`DEFAULT_WATCH`）就是站长本人的自选（长线 VOO/QQQ，短线 NVDA/AMD/MU/GOOGL/AVGO/MRVL/SPCX，观察 TSLA）：浏览器没存自选时直接显示它；存的还是旧版默认（10 只全在「观察」）会自动换成新默认。站长只有一人，**不做跨设备同步**（谷歌登录、同步码+GitHub 都评估后放弃），改常用列表就改 `DEFAULT_WATCH`。`me` 只在本浏览器，可能被浏览器清掉（Safari 7 天不访问会清脚本写入的存储）或被另一个旧标签页覆盖：所以有 `storage` 事件多标签同步、启动时 `navigator.storage.persist()`、设置里「复制自选备份链接」（`#/restore/<URL 编码的 ME JSON>`，打开后确认即恢复，经 `cleanMe` 校验）；接口数据都在 IndexedDB 缓存层（见下“缓存与预取”）。`static/sw.js`：外壳 Service Worker。
 - 运行：`.venv/bin/python server.py` → http://localhost:8501；`HOST=0.0.0.0` 临时开放局域网；公网经 Cloudflare 隧道 https://stock.smartpanda.sg。
 
 ## 数据坑
