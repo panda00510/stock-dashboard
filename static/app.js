@@ -481,6 +481,12 @@ async function route() {
   if (page === 's' && sym) return detail(decodeURIComponent(sym).toUpperCase(), TABS.some(([k]) => k === tab) ? tab : 'daily');
   if (page === 'sectors') { rememberTab('sectors'); return sectors(decodeURIComponent(sym || '')); }
   if (page === 'watch') { rememberTab('watch'); return watchPage(); }
+  if (page === 'restore') { // 备份链接：#/restore/<URL 编码的 JSON>
+    let m = null; try { m = cleanMe(JSON.parse(decodeURIComponent(hash.slice('#/restore/'.length)))); } catch {}
+    if (m?.watchlist.length && confirm(`用备份恢复自选（${m.watchlist.length} 只、${m.groups.length} 个分组）？当前自选会被替换。`)) { commitMe(m); toast('自选已恢复'); }
+    else if (!m?.watchlist.length) toast('备份链接无效');
+    history.replaceState(null, '', '#/watch'); return route();
+  }
   if (EDIT) EDIT = false;
   if (!hash || hash === '#') { // 无明确路径时，回到上次的 tab（显式 #/ 仍是首页）
     const t = ui.lastTab;
@@ -1967,10 +1973,17 @@ const ACT = {
       <div class="mute" style="font-size:13px;margin-top:8px">外观</div>
       <div class="opts" role="group" aria-label="外观">${[['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']].map(([k, t]) =>
         `<button class="o ${themePref() === k ? 'on' : ''}" data-act="theme" data-v="${k}" aria-pressed="${themePref() === k}">${t}</button>`).join('')}</div>
+      <div class="mute" style="font-size:13px;margin-top:8px">浏览器可能清掉本地数据（如 Safari 一周没打开、清理浏览数据），建议留一份备份链接，打开它即可恢复，也能搬到别的浏览器</div>
+      <button class="o" data-act="backup">复制自选备份链接</button>
       <button class="o" data-act="tour">重新查看引导</button>
       <button class="o" data-act="close">关闭</button>`, '设置');
   },
   color({ v }) { ME.color = v; closeSheet(); saveMe(); route(); },
+  async backup() { // 自选整份编码进链接：只在访客自己手里，服务端不存
+    const url = location.origin + '/#/restore/' + enc(JSON.stringify(ME));
+    try { await navigator.clipboard.writeText(url); toast('备份链接已复制，存到备忘录或发给自己'); }
+    catch { prompt('复制这个备份链接保存好：', url); }
+  },
   toggletheme() { // 顶栏一键切换：在当前显示的主题基础上取反
     try { localStorage.theme = isLight() ? 'dark' : 'light'; } catch {}
     applyTheme();
@@ -2423,8 +2436,17 @@ document.addEventListener('scroll', e => {
 // 先把持久缓存读进内存再画首屏（IndexedDB 通常几十毫秒；最多等 0.8 秒，超时就先画骨架，读完的缓存下次请求时再用）
 Promise.race([cacheBoot(), new Promise(r => setTimeout(r, 800))]).then(() => {
   applyTheme(); migrate(); loadQ(); route();
+  navigator.storage?.persist?.().catch(() => {}); // 申请持久存储：Chrome/Firefox 空间紧张时不优先清掉自选
+
   if (!localStorage.tour) setTimeout(() => tour(0), 1200);
   setTimeout(() => prefetchRound().catch(() => {}), 4000);
+});
+
+// 多个标签页同时开着：别的标签页改了自选，这里同步过来；否则这里一保存就会用旧数据把那边的改动盖掉
+window.addEventListener('storage', e => {
+  if (e.key !== 'me' || !e.newValue) return;
+  try { ME = cleanMe(JSON.parse(e.newValue)); } catch { return; }
+  if (!$('.sheet-bg') && !EDIT) route();
 });
 
 // Service Worker：页面壳子网络优先（3 秒超时用缓存），带版本号的 JS 缓存优先；新版本 skipWaiting + clients.claim 立刻接管

@@ -59,7 +59,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 目标：任何页面先用本机缓存瞬间画出来，再后台刷新，数据回来平滑替换（内容没变不动 DOM，图表只 `setData`、保留缩放；用户正按着十字线时等松手再换）。
 
-**持久缓存**（`app.js` 的 `cget/cput`）：IndexedDB（库 `panda`、表 `kv`）为主，不可用时退回 localStorage（键前缀 `c:`），再不行只用内存。每条带时间戳；启动时整库读进内存（只读字符串，用到才解析，最多等 0.8 秒），页面渲染同步读内存。总量上限 IndexedDB/内存 8M 字符、localStorage 1.5M，超出按最近使用淘汰到 80%；单条超过 1M 不存。旧版 localStorage 键 `qc`/`hc`/`d:代码`/`dk` 首次启动时迁移后删除。`me`（自选）和 `ui`（界面偏好）仍在 localStorage，`pfr` 记上次整轮预取时间。
+**持久缓存**（`app.js` 的 `cget/cput`）：IndexedDB（库 `panda`、表 `kv`）为主，不可用时退回 localStorage（键前缀 `c:`），再不行只用内存。每条带时间戳；启动时整库读进内存（只读字符串，用到才解析，最多等 0.8 秒），页面渲染同步读内存。总量上限 IndexedDB/内存 8M 字符、localStorage 1.5M，超出按最近使用淘汰到 80%；单条超过 1M 不存。旧版 localStorage 键 `qc`/`hc`/`d:代码`/`dk` 首次启动时迁移后删除。`me`（自选）和 `ui`（界面偏好）仍在 localStorage，自选可在设置里「复制自选备份链接」保存，打开该链接即可恢复（也能换浏览器用）；`pfr` 记上次整轮预取时间。
 
 | 缓存键 | 内容 | fresh（这段时间内不请求） | maxAge（超过就不拿来先画） |
 |---|---|---|---|
