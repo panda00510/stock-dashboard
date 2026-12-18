@@ -700,7 +700,7 @@ function watchPage() {
     <form class="search" data-form="add"><label class="sbox">${ICON.search}<input name="q" placeholder="输代码或中文名，如 苹果 / 英伟达 / TSLA" autocomplete="off" enterkeyhint="go" aria-label="搜索股票代码或中文名"></label>
       <button class="primary">加入</button><div class="ac-list" id="ac" hidden role="listbox" aria-label="搜索联想"></div></form>
     <div class="wstrip" aria-label="大盘"><div id="strip" class="strip"></div></div>
-    <div class="bar"><div class="scroll" role="group" aria-label="分组筛选">${['全部', ...groups()].map(g => { const n = counts(g);
+    <div class="bar"><div class="scroll gchips" role="group" aria-label="分组筛选">${['全部', ...groups()].map(g => { const n = counts(g);
       return `<button class="chip ${ui.group === g ? 'on' : ''} ${n ? '' : 'zero'}" data-act="group" data-v="${esc(g)}" aria-pressed="${ui.group === g}">${esc(g)}${n ? `<span>${n}</span>` : ''}</button>`; }).join('')}
       <button class="chip addg" data-act="addgroup" aria-label="新建分组">${ICON.plus}新建</button></div>
       <div class="btools">${ui.group !== '全部' ? `<button class="small" data-act="gedit" data-v="${esc(ui.group)}">管理「${esc(ui.group)}」</button>` : '<span></span>'}
