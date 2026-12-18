@@ -623,6 +623,11 @@ LAST_HIT = [0.0]  # 最近一次 /api/ 访问时间
 def warm_list():
     """默认自选 + 大盘 + 11 个板块的前 20 名：这些是用户最常点开的，提前拉好放进缓存。"""
     first = ["NVDA", "QQQ", "TSLA", "VOO", "AMD", "MU", "GOOGL", "AVGO", "MRVL", "^VIX", "DIA"]
+    # 默认自选 = static/app.js 里 STOCK 的键（单一数据源，不另存一份）；读不到就只用上面这些
+    try:
+        first += re.findall(r"^  ([A-Z0-9.\-]+): \['", (STATIC / "app.js").read_text(), re.M)
+    except OSError:
+        pass
     d = jload(STATIC / "sectors.json", {})
     rest = [x["s"] for sec in d.get("sectors", []) for x in sec["list"]]
     return list(dict.fromkeys(first + rest))

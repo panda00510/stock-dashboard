@@ -74,8 +74,14 @@ const noj = regroup(cleanMe({ watchlist: [{ sym: 'HIMS', group: '观察' }] }));
 eq(noj.watchlist[0].group, '医疗', 'no janet group: HIMS goes by industry');
 // 默认自选：janet 三只 + 行业分组；每只都有简介；分组数不超上限
 const dw = cleanMe({ watchlist: DEFAULT_WATCH });
-eq(dw.watchlist.filter(w => w.group === 'janet').map(w => w.sym), ['HIMS', 'ORCL', 'SOFI'], 'default janet group');
-eq(dw.watchlist.length, 13, 'default size');
+eq(dw.watchlist.filter(w => w.group === 'janet').map(w => w.sym).sort(), ['HIMS', 'ORCL', 'SOFI'], 'default janet group');
+eq(dw.watchlist.length, Object.keys(STOCK).length, 'default = every STOCK entry');
+ok(dw.watchlist.length >= 100, 'each industry group is well filled');
+for (const g of GROUP_ORDER) ok(dw.watchlist.filter(w => w.group === g).length >= 5, g + ' has at least 5 stocks');
+ok(['SNDK', 'AAPL', 'RKLB'].every(x => dw.watchlist.some(w => w.sym === x)), 'SNDK / AAPL / RKLB included');
+ok(new Set(dw.watchlist.map(w => w.sym)).size === dw.watchlist.length, 'no duplicate symbols');
+ok(dw.watchlist.every(w => /^\^?[A-Z0-9][A-Z0-9.\-=]{0,11}$/.test(w.sym)), 'all symbols pass the server whitelist');
+ok(dw.groups.length <= api.MAX_GROUPS, 'groups within limit');
 ok(dw.watchlist.every(w => STOCK[w.sym]?.[1]), 'every default stock has an intro');
 ok(!dw.groups.includes('长线') && !dw.groups.includes('短线'), 'no 长线/短线');
 ok(Object.values(STOCK).every(([g]) => GROUP_ORDER.includes(g)), 'every STOCK group is in GROUP_ORDER');
