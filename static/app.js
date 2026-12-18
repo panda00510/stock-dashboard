@@ -3,9 +3,57 @@ const LC = LightweightCharts;
 const RANGES = { '5天': 5, '1月': 21, '3月': 63, '6月': 126, '1年': 252 }; // 交易日数
 const MARKET = ['QQQ', 'VOO', '^VIX'];
 // === watch-model begin ===
-const DEFAULT_GROUPS = ['长线', '短线', '观察'];
-const DEF_GROUP = '观察';
-const MAX_GROUPS = 12;
+const DEFAULT_GROUPS = []; // 没有分组信息时不预设分组：分组取自股票身上的分组名，外加默认分组
+const DEF_GROUP = '其他';
+const MAX_GROUPS = 16;
+const JANET = 'janet'; // 站长自己的分组，按行业重新整理时保持原样
+// 站长自选的行业分组顺序，以及常见股票的 [行业分组, 一句话简介]。简介只描述公司做什么，不涉及价格和预测。
+const GROUP_ORDER = ['指数ETF', 'AI芯片', '半导体', '存储', '光通信', '设备材料', '代工', '数据中心', '科技巨头', '软件云', '航天', '电动车', '医疗', '金融科技'];
+const STOCK = {
+  VOO: ['指数ETF', '追踪标普500指数的 ETF，买一只就等于持有美国 500 家大公司。'],
+  QQQ: ['指数ETF', '追踪纳斯达克100指数的 ETF，成分股以大型科技和成长公司为主。'],
+  NVDA: ['AI芯片', '英伟达：AI 训练和推理用的 GPU 龙头，数据中心加速卡几乎是行业标配。'],
+  AMD: ['AI芯片', '超威半导体：做电脑和服务器 CPU 以及数据中心 GPU，与英特尔、英伟达竞争。'],
+  AVGO: ['AI芯片', '博通：做数据中心网络芯片和 AI 定制芯片，同时有大型企业软件业务。'],
+  MRVL: ['AI芯片', '迈威尔：做数据中心定制芯片、网络芯片，以及光模块里的信号处理芯片。'],
+  ARM: ['半导体', '安谋：只做芯片架构授权，手机处理器大多基于它的设计。'],
+  QCOM: ['半导体', '高通：手机处理器和无线通信芯片龙头。'],
+  TXN: ['半导体', '德州仪器：主做工业和汽车用的模拟芯片，品类多、客户分散。'],
+  INTC: ['半导体', '英特尔：做电脑和服务器 CPU，同时在发展自家的晶圆代工业务。'],
+  MU: ['存储', '美光：全球主要的内存（DRAM）和闪存（NAND）厂商，AI 服务器用的高带宽内存是重点产品。'],
+  SNDK: ['存储', '闪迪：做 NAND 闪存和固态硬盘，从西部数据拆分出来独立上市。'],
+  WDC: ['存储', '西部数据：以机械硬盘为主，闪存业务已拆分出去。'],
+  STX: ['存储', '希捷：机械硬盘龙头，数据中心的海量存储是主要市场。'],
+  COHR: ['光通信', '相干公司：做光通信激光器和光模块，数据中心高速互联的核心供应商之一。'],
+  LITE: ['光通信', '朗美通：做光通信器件和激光器，客户包括云厂商和电信运营商。'],
+  AAOI: ['光通信', '应用光电：做数据中心用的光模块，客户集中在大型云厂商。'],
+  CIEN: ['光通信', 'Ciena：做光传输网络设备，电信运营商和云厂商是主要客户。'],
+  CRDO: ['光通信', 'Credo：做数据中心高速连接芯片和线缆，服务 AI 服务器内部互联。'],
+  ALAB: ['光通信', 'Astera Labs：做 AI 服务器内部的高速连接芯片。'],
+  ASML: ['设备材料', 'ASML：荷兰光刻机龙头，先进制程芯片离不开它的 EUV 设备。'],
+  AMAT: ['设备材料', '应用材料：全球最大的半导体制造设备商之一，设备覆盖多个生产环节。'],
+  LRCX: ['设备材料', '泛林集团：做芯片刻蚀和沉积设备，存储芯片厂是重要客户。'],
+  KLAC: ['设备材料', '科磊：做芯片制造过程中的检测和量测设备。'],
+  TSM: ['代工', '台积电：全球最大的晶圆代工厂，先进制程芯片大多由它生产。'],
+  GFS: ['代工', '格芯：做成熟制程的晶圆代工，面向汽车、工业和通信芯片。'],
+  ANET: ['数据中心', 'Arista：做数据中心用的高速交换机，大型云厂商是主要客户。'],
+  SMCI: ['数据中心', '超微电脑：做 AI 服务器整机，是英伟达芯片的重要装机商。'],
+  DELL: ['数据中心', '戴尔：卖电脑和服务器，近年 AI 服务器订单增长明显。'],
+  GOOGL: ['科技巨头', '谷歌母公司：搜索、YouTube、安卓和谷歌云，同时自研 AI 芯片和大模型。'],
+  MSFT: ['科技巨头', '微软：Windows、Office 和 Azure 云，是 OpenAI 的主要合作方。'],
+  AAPL: ['科技巨头', '苹果：iPhone、Mac 等硬件，加上 App Store 等服务业务。'],
+  AMZN: ['科技巨头', '亚马逊：电商和全球最大的云平台 AWS。'],
+  META: ['科技巨头', 'Facebook、Instagram、WhatsApp 的母公司，主要靠广告赚钱，也大力投入 AI。'],
+  PLTR: ['软件云', '帕兰提尔：做政府和企业用的数据分析与 AI 平台。'],
+  ORCL: ['软件云', '甲骨文：老牌数据库和企业软件公司，近年靠云基础设施承接 AI 算力订单。'],
+  SPCX: ['航天', 'SpaceX：做可回收火箭发射和星链卫星互联网。'],
+  RKLB: ['航天', '火箭实验室：做小型火箭发射和卫星制造。'],
+  TSLA: ['电动车', '特斯拉：电动车和储能公司，同时在自动驾驶和机器人上投入。'],
+  HIMS: ['医疗', 'Hims & Hers：美国远程医疗平台，线上提供减重、脱发等药物和问诊服务。'],
+  SOFI: ['金融科技', 'SoFi：美国数字银行和金融科技平台，做贷款、存款、投资和信用卡。'],
+};
+const DEFAULT_WATCH = [...'VOO QQQ NVDA AMD AVGO MRVL MU GOOGL SPCX TSLA HIMS ORCL SOFI'.split(' ')].map(sym =>
+  ({ sym, group: ['HIMS', 'ORCL', 'SOFI'].includes(sym) ? JANET : STOCK[sym]?.[0] || DEF_GROUP }));
 const MAX_GNAME = 8;
 
 function normGroup(s) {
@@ -58,11 +106,11 @@ function applyAddGroup(me, name) {
   const g = normGroup(name);
   if (!g || g === '全部') return { me, err: '给分组起个 1 到 8 个字的名字' };
   if (me.groups.includes(g)) return { me, err: '已经有这个分组了' };
-  if (me.groups.length >= MAX_GROUPS) return { me, err: '分组最多 12 个' };
+  if (me.groups.length >= MAX_GROUPS) return { me, err: `分组最多 ${MAX_GROUPS} 个` };
   return { me: { ...me, groups: [...me.groups, g] }, group: g };
 }
 function applyRenameGroup(me, from, name) {
-  if (from === DEF_GROUP) return { me, err: '「观察」是默认分组，不能改名' };
+  if (from === DEF_GROUP) return { me, err: `「${DEF_GROUP}」是默认分组，不能改名` };
   const g = normGroup(name);
   if (!g || g === '全部') return { me, err: '给分组起个 1 到 8 个字的名字' };
   if (g !== from && me.groups.includes(g)) return { me, err: '已经有这个分组了' };
@@ -77,7 +125,7 @@ function applyRenameGroup(me, from, name) {
   };
 }
 function applyDelGroup(me, name, withStocks) {
-  if (name === DEF_GROUP) return { me, err: '「观察」是默认分组，不能删除。里面的股票可以移走或删掉。' };
+  if (name === DEF_GROUP) return { me, err: `「${DEF_GROUP}」是默认分组，不能删除。里面的股票可以移走或删掉。` };
   if (!me.groups.includes(name)) return { me, err: '找不到这个分组' };
   const hit = me.watchlist.filter(w => w.group === name);
   const groups = me.groups.filter(g => g !== name);
@@ -85,6 +133,13 @@ function applyDelGroup(me, name, withStocks) {
     ? me.watchlist.filter(w => w.group !== name)
     : me.watchlist.map(w => w.group === name ? { ...w, group: DEF_GROUP } : w);
   return { me: { ...me, groups, watchlist }, moved: hit, withStocks };
+}
+// 按行业重新整理：janet 分组原样保留，其余股票按 STOCK 里的行业归类，不认识的进「其他」。只留有股票的分组。
+function regroup(me) {
+  const jn = me.groups.find(g => g.toLowerCase() === JANET);
+  const watchlist = me.watchlist.map(w => jn && w.group === jn ? w : { ...w, group: STOCK[w.sym]?.[0] || DEF_GROUP });
+  const used = new Set(watchlist.map(w => w.group));
+  return cleanMe({ ...me, watchlist, groups: [...GROUP_ORDER.filter(g => used.has(g)), ...(jn ? [jn] : []), DEF_GROUP] });
 }
 // === watch-model end ===
 const MA = { ma5: ['MA5', '--ma5'], ma20: ['MA20', '--ma20'], ma50: ['MA50', '--ma50'] }; // 颜色是 CSS 变量，随主题变
@@ -101,12 +156,13 @@ const ui = Object.assign({ rng: '1月', srng: '1月', mas: ['ma5', 'ma20', 'ma50
 if (!['home', 'watch', 'sectors'].includes(ui.lastTab)) ui.lastTab = 'home';
 const saveUi = () => LS.set('ui', ui);
 const rememberTab = t => { if (['home', 'watch', 'sectors'].includes(t) && ui.lastTab !== t) { ui.lastTab = t; saveUi(); } };
-// 默认自选 = 站长本人的自选：浏览器存储被清掉、换浏览器或新设备打开时直接显示这份（只有站长一个人用，不做同步）
-const DEFAULT_WATCH = [['VOO', '长线'], ['QQQ', '长线'], ['NVDA', '短线'], ['AMD', '短线'], ['MU', '短线'], ['GOOGL', '短线'],
-  ['AVGO', '短线'], ['MRVL', '短线'], ['SPCX', '短线'], ['TSLA', '观察']].map(([sym, group]) => ({ sym, group }));
-const OLD_DEFAULT = 'NVDA,QQQ,TSLA,VOO,AMD,MU,GOOGL,AVGO,MRVL,SPCX'; // 旧版默认（全在「观察」）：存下来的还是它就换成新默认
-let ME = cleanMe(LS.get('me', null) || { watchlist: DEFAULT_WATCH });
-if (ME.watchlist.map(w => w.sym).join() === OLD_DEFAULT && ME.watchlist.every(w => w.group === DEF_GROUP)) ME = cleanMe({ ...ME, watchlist: DEFAULT_WATCH });
+// 默认自选 = 站长本人的自选（DEFAULT_WATCH）：浏览器存储被清掉、换浏览器或新设备时直接显示（只有站长一个人用，不做同步）。
+// 已存自选的浏览器：第一次打开这一版时按行业重新分组一次（ui.reg 记住），janet 分组不动。
+let ME = cleanMe(LS.get('me', null) || { watchlist: DEFAULT_WATCH }), REGROUPED = false;
+if (!ui.reg) {
+  if (localStorage.me) { ME = regroup(ME); REGROUPED = LS.set('me', ME); }
+  ui.reg = 1; ui.group = '全部'; saveUi(); // 旧的分组筛选（如「长线」）已经不存在，回到「全部」
+}
 const groups = () => ME.groups;
 let EDIT = false; // 自选页编辑模式，只在这次打开里有效，不写入 localStorage
 let H = {}, CUR = null, charts = [], NAV = 0, LAST = null, PREV = null;
@@ -929,7 +985,7 @@ function card(w, loading) {
     ${loading ? `<div class="skl" style="margin-top:8px">${sk('60%', 13)}${sk('100%', 44)}</div>` : '<div class="na">暂时取不到行情</div>'}</div>${more}</div>${cardActs(w)}`
     : `<div class="c-top"><div class="c-id"><div><b class="sym">${s}</b>${pill}</div>${q.name && q.name !== w.sym ? `<div class="nm">${esc(q.name)}</div>` : ''}</div>
       <div class="c-px"><div class="px mono" data-pk="c:${esc(q.sym)}">${f2(q.price)}</div>${ok(q.pct) ? `<div class="badge ${cls(q.pct)}">${sp(q.pct)}</div>` : ''}</div>${more}</div>
-    ${spark(q.spark, 'g' + w.sym.replace(/[^A-Z0-9]/g, '_'))}${ok(q.m1) || ok(q.rsi) || ok(q.pos52) ? `<div class="c-meta">${[
+    ${STOCK[w.sym] ? `<p class="intro">${esc(STOCK[w.sym][1])}</p>` : ''}${spark(q.spark, 'g' + w.sym.replace(/[^A-Z0-9]/g, '_'))}${ok(q.m1) || ok(q.rsi) || ok(q.pos52) ? `<div class="c-meta">${[
       ok(q.m1) && `<span>近1月 <b class="mono ${cls(q.m1)}">${sp(q.m1)}</b></span>`,
       ok(q.rsi) && `<span>冷热度 <b class="mono ${heat(q.rsi)}">${nf(q.rsi, 0)}</b></span>`,
       ok(q.pos52) && `<span title="在 52 周最低到最高之间的 ${nf(q.pos52, 0)}% 位置">52周位置<i class="bar52"><em style="left:${clamp(q.pos52)}%"></em></i></span>`,
@@ -2440,6 +2496,7 @@ document.addEventListener('scroll', e => {
 // 先把持久缓存读进内存再画首屏（IndexedDB 通常几十毫秒；最多等 0.8 秒，超时就先画骨架，读完的缓存下次请求时再用）
 Promise.race([cacheBoot(), new Promise(r => setTimeout(r, 800))]).then(() => {
   applyTheme(); migrate(); loadQ(); route();
+  if (REGROUPED) toast('已按行业重新整理分组（janet 分组不变）');
   navigator.storage?.persist?.().catch(() => {}); // 申请持久存储：Chrome/Firefox 空间紧张时不优先清掉自选
 
   if (!localStorage.tour) setTimeout(() => tour(0), 1200);
